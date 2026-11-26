@@ -56,7 +56,7 @@ Doble clic en `build_exe.bat` (necesita Python 3.10 o superior). El resultado qu
 
 ## Licencia y créditos
 
-Creado por **[TU NOMBRE]** ([@BrotherMoreno](https://github.com/BrotherMoreno)).
+Creado por **Brother pablo moreno cordova** @BrotherMoreno](https://github.com/BrotherMoreno.
 
 Licencia **Creative Commons Atribución-NoComercial 4.0 (CC BY-NC 4.0)**:
 
