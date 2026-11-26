@@ -56,12 +56,12 @@ Doble clic en `build_exe.bat` (necesita Python 3.10 o superior). El resultado qu
 
 ## Licencia y créditos
 
-Creado por **[TU NOMBRE]** ([@[tu-usuario-de-github]](https://github.com/[tu-usuario-de-github])).
+Creado por **[TU NOMBRE]** ([@BrotherMoreno](https://github.com/BrotherMoreno)).
 
 Licencia **Creative Commons Atribución-NoComercial 4.0 (CC BY-NC 4.0)**:
 
 - ✅ Puedes usarlo, copiarlo, modificarlo y compartirlo **sin fines comerciales**.
-- 🏷️ **Debes dar crédito**: menciona a [TU NOMBRE] (@[tu-usuario-de-github]), enlaza este repositorio y la licencia, e indica si hiciste cambios.
+- 🏷️ **Debes dar crédito**: menciona a [BrotherMoreno] (@[tu-usuario-de-github]), enlaza este repositorio y la licencia, e indica si hiciste cambios.
 - ❌ **No se permite el uso comercial** (venderlo, incluirlo en un producto o servicio de pago, etc.).
 
 Texto completo en `LICENSE`. Los componentes de terceros (OpenCV, NumPy, Pillow, imageio-ffmpeg y FFmpeg) conservan sus propias licencias.
