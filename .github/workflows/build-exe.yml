@@ -1,0 +1,56 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # necesario para publicar el Release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Compilar .exe
+        run: >
+          pyinstaller --noconfirm --onefile --windowed
+          --name ASCIIVideoStudio
+          --collect-all imageio_ffmpeg
+          run.py
+
+      - name: Prueba rapida del .exe (convierte un video de prueba)
+        shell: pwsh
+        run: |
+          python -c "import cv2, numpy as np; w=cv2.VideoWriter('test.mp4', cv2.VideoWriter_fourcc(*'mp4v'), 24, (320,180)); [w.write(np.full((180,320,3), (i*8 % 255, 120, 255 - i*8 % 255), np.uint8)) for i in range(48)]; w.release()"
+          Start-Process -FilePath .\dist\ASCIIVideoStudio.exe -ArgumentList "test.mp4","out.mp4","--cols","60","--sin-audio" -Wait -NoNewWindow
+          if (-not (Test-Path out.mp4) -or (Get-Item out.mp4).Length -lt 1000) { throw "El .exe no pudo generar el video de prueba" }
+          Write-Host "OK: el .exe convirtio el video de prueba"
+
+      - name: Subir el .exe como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASCIIVideoStudio-windows
+          path: dist/ASCIIVideoStudio.exe
+
+      - name: Publicar Release (solo al crear una etiqueta v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ASCIIVideoStudio.exe
+          generate_release_notes: true
