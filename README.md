@@ -5,8 +5,10 @@ Interfaz de escritorio para Windows, lista para compilarse a `.exe` con GitHub A
 
 ## Funciones
 
-- Vista previa en vivo: ves el resultado en un frame antes de convertir todo el video.
-- Modos de color: **Color real**, escala de grises, verde Matrix, ámbar retro y cian neón.
+- **Vista previa en vivo**: el video se reproduce en ASCII mientras mueves los ajustes (pausa, barra para avanzar y estadísticas de frames, grid y resolución).
+- Modo oscuro y modo claro.
+- Umbral, caracteres personalizados, fuente, tamaño de letra y espaciado horizontal/vertical.
+- Modos de color: **Color real**, escala de grises, verde Matrix, ámbar retro y cian neón y azul suave.
 - 5 conjuntos de caracteres (clásico, detallado, bloques, binario y mínimo).
 - Fondo negro o blanco, contraste, intensidad del color, ancho en caracteres, tamaño de letra y FPS.
 - Conserva el audio original. Botón para cancelar. Modo de prueba de 5 segundos.
@@ -52,6 +54,15 @@ Doble clic en `build_exe.bat` (necesita Python 3.10 o superior). El resultado qu
 - Video más liviano: baja los FPS a 15–20 o reduce el tamaño de letra.
 - Prueba siempre primero con "Solo los primeros 5 segundos".
 
-## Licencia
+## Licencia y créditos
 
-MIT. Ver `LICENSE`.
+Creado por **[TU NOMBRE]** ([@[tu-usuario-de-github]](https://github.com/[tu-usuario-de-github])).
+
+Licencia **Creative Commons Atribución-NoComercial 4.0 (CC BY-NC 4.0)**:
+
+- ✅ Puedes usarlo, copiarlo, modificarlo y compartirlo **sin fines comerciales**.
+- 🏷️ **Debes dar crédito**: menciona a [TU NOMBRE] (@[tu-usuario-de-github]), enlaza este repositorio y la licencia, e indica si hiciste cambios.
+- ❌ **No se permite el uso comercial** (venderlo, incluirlo en un producto o servicio de pago, etc.).
+
+Texto completo en `LICENSE`. Los componentes de terceros (OpenCV, NumPy, Pillow, imageio-ffmpeg y FFmpeg) conservan sus propias licencias.
+El video que tú generes con la app es tuyo; esta licencia cubre el programa, no tus videos.

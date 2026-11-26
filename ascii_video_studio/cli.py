@@ -15,6 +15,8 @@ def main(argv=None):
     ap.add_argument("--cols", type=int, default=140)
     ap.add_argument("--charset", choices=list(CHARSETS), default="Clasico")
     ap.add_argument("--modo", choices=list(MODES), default="Color")
+    ap.add_argument("--umbral", type=int, default=0, help="0-100: brillo minimo para dibujar")
+    ap.add_argument("--caracteres", default="", help="Conjunto propio, de oscuro a claro")
     ap.add_argument("--fondo", choices=["negro", "blanco"], default="negro")
     ap.add_argument("--fuente", type=int, default=12)
     ap.add_argument("--contraste", type=float, default=1.3)
@@ -25,7 +27,8 @@ def main(argv=None):
     ap.add_argument("--sin-audio", action="store_true")
     a = ap.parse_args(argv)
 
-    s = Settings(cols=a.cols, charset=a.charset, mode=a.modo,
+    s = Settings(cols=a.cols, charset=a.charset, chars=a.caracteres, threshold=a.umbral,
+                 mode=a.modo,
                  bg_white=(a.fondo == "blanco"), font_size=a.fuente,
                  contrast=a.contraste, color_boost=a.color, invert=a.invertir,
                  max_seconds=a.segundos, fps=a.fps, keep_audio=not a.sin_audio)

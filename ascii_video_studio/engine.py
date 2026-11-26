@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -33,6 +34,7 @@ MODES = {
     "Verde Matrix": (60, 255, 90),
     "Ambar retro": (255, 176, 0),
     "Cian neon": (0, 240, 255),
+    "Azul suave": (96, 150, 255),
 }
 
 FONT_CANDIDATES = [
@@ -56,6 +58,11 @@ class Cancelled(Exception):
 class Settings:
     cols: int = 140
     charset: str = "Clasico"
+    chars: str = ""            # si tiene 2+ caracteres, reemplaza al conjunto elegido
+    threshold: int = 0         # 0-100: por debajo de este brillo se deja vacio
+    font_path: str = ""        # "" = fuente automatica
+    gap_h: int = 0             # espacio extra horizontal por celda (px)
+    gap_v: int = 0             # espacio extra vertical por celda (px)
     mode: str = "Color"
     bg_white: bool = False
     font_size: int = 12
@@ -67,9 +74,25 @@ class Settings:
     keep_audio: bool = True
 
 
-def load_font(size):
+def available_fonts():
+    """Fuentes monoespaciadas encontradas en el sistema: {nombre: ruta}."""
+    fonts = {"Automatica": ""}
     for path in FONT_CANDIDATES:
         if os.path.exists(path):
+            name = os.path.splitext(os.path.basename(path))[0]
+            fonts.setdefault(name, path)
+    return fonts
+
+
+def chars_of(s):
+    """Conjunto de caracteres efectivo (personalizado o el elegido)."""
+    return s.chars if len(s.chars) >= 2 else CHARSETS[s.charset]
+
+
+def load_font(size, font_path=""):
+    candidates = ([font_path] if font_path else []) + FONT_CANDIDATES
+    for path in candidates:
+        if path and os.path.exists(path):
             try:
                 return ImageFont.truetype(path, size)
             except Exception:
@@ -77,18 +100,22 @@ def load_font(size):
     return ImageFont.load_default()
 
 
-def build_atlas(chars, font_size):
+@lru_cache(maxsize=8)
+def build_atlas(chars, font_size, font_path="", gap_h=0, gap_v=0):
     """Dibuja cada caracter una sola vez. Devuelve (mascaras, ancho, alto)."""
-    font = load_font(font_size)
+    font = load_font(font_size, font_path)
     ascent, descent = font.getmetrics()
-    cw = max(2, int(round(font.getlength("M"))))
-    ch = max(2, ascent + descent)
+    gw = max(2, int(round(font.getlength("M"))))
+    gh = max(2, ascent + descent)
+    gap_h, gap_v = max(0, int(gap_h)), max(0, int(gap_v))
+    cw = gw + gap_h
+    ch = gh + gap_v
     cw += cw % 2          # celdas pares: lo exige yuv420p
     ch += ch % 2
     masks = np.zeros((len(chars), ch, cw), dtype=np.float32)
     for i, c in enumerate(chars):
         img = Image.new("L", (cw, ch), 0)
-        ImageDraw.Draw(img).text((0, 0), c, fill=255, font=font)
+        ImageDraw.Draw(img).text((gap_h // 2, gap_v // 2), c, fill=255, font=font)
         masks[i] = np.asarray(img, dtype=np.float32) / 255.0
     return masks, cw, ch
 
@@ -113,6 +140,8 @@ def render_frame(frame_bgr, cols, rows, atlas, s: Settings):
 
     density = (1.0 - gray) if s.bg_white else gray
     idx = np.clip((density * (n - 1)).round().astype(np.int32), 0, n - 1)
+    if s.threshold > 0:
+        idx = np.where(density < s.threshold / 100.0, 0, idx)
 
     if mode_color is None:
         fg = small.astype(np.float32)[:, :, ::-1]
@@ -153,7 +182,7 @@ def preview_frame(video_path, s: Settings, at_fraction=0.3):
     if not ok:
         raise RuntimeError("No se pudo leer un frame del video.")
     h, w = frame.shape[:2]
-    atlas = build_atlas(CHARSETS[s.charset], s.font_size)
+    atlas = build_atlas(chars_of(s), s.font_size, s.font_path, s.gap_h, s.gap_v)
     cols, rows = grid_size(w, h, s.cols, atlas[1], atlas[2])
     return render_frame(frame, cols, rows, atlas, s)
 
@@ -175,7 +204,7 @@ def convert_video(input_path, output_path, s: Settings, progress=None, cancel=No
     step = max(1.0, src_fps / out_fps) if out_fps < src_fps else 1.0
     out_fps = src_fps / step
 
-    atlas = build_atlas(CHARSETS[s.charset], s.font_size)
+    atlas = build_atlas(chars_of(s), s.font_size, s.font_path, s.gap_h, s.gap_v)
     _, cw, ch = atlas
     cols, rows = grid_size(w, h, s.cols, cw, ch)
     out_w, out_h = cols * cw, rows * ch
