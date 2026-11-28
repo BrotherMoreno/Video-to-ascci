@@ -115,7 +115,8 @@ class Settings:
     color_boost: float = 1.3       # intensidad del color (solo modo Original)
     brightness: float = 1.8        # brillo del texto (compensa que las letras no rellenan la celda)
     smooth_color: bool = True      # suaviza el color entre celdas (menos "pixelado")
-    fill: float = 0.45             # relleno de color detras de cada letra (0 = ASCII puro)
+    fill_detail: bool = False      # relleno con detalle de la imagen (deja ver el video detras)
+    fill: float = 0.22             # relleno de color detras de cada letra (0 = ASCII puro)
     bg_color: str = "#000000"
     # --- apariencia ---
     font_size: int = 12
@@ -295,7 +296,7 @@ class Prepared:
         k = 1.0 - s.fill
         self.bgmix = (round(self.bg_bgr[0] * k), round(self.bg_bgr[1] * k), round(self.bg_bgr[2] * k), 0)
 
-        x = np.arange(256, dtype=np.float32) / 255.0
+        x = (np.arange(256, dtype=np.float32) / 255.0) ** 0.7     # sube los tonos medios
         g = np.clip((x - 0.5) * s.contrast + 0.5, 0.0, 1.0)
         if s.invert:
             g = 1.0 - g
@@ -367,7 +368,7 @@ def make_inputs(frame_bgr, cols, rows, p: Prepared):
     """(small, detail): `small` decide letras y color; `detail` afina el relleno."""
     small = make_small(frame_bgr, cols, rows)
     detail = None
-    if p.s.fill > 0.001 and p.s.color_mode == "Original":
+    if p.s.fill > 0.001 and p.s.fill_detail and p.s.color_mode == "Original":
         detail = make_small(frame_bgr, cols * DETAIL, rows * DETAIL)
     return small, detail
 
