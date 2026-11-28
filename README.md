@@ -1,68 +1,90 @@
 # ASCII Video Studio
 
 Convierte cualquier video en un **video hecho de caracteres ASCII**, con **color** y **audio**.
-Interfaz de escritorio para Windows, lista para compilarse a `.exe` con GitHub Actions.
+Aplicación de escritorio para Windows con vista previa en vivo, lista para compilarse a `.exe` con GitHub Actions.
 
 ## Funciones
 
-- **Vista previa en vivo**: el video se reproduce en ASCII mientras mueves los ajustes (pausa, barra para avanzar y estadísticas de frames, grid y resolución).
-- Modo oscuro y modo claro.
-- Umbral, caracteres personalizados, fuente, tamaño de letra y espaciado horizontal/vertical.
-- Modos de color: **Color real**, escala de grises, verde Matrix, ámbar retro y cian neón y azul suave.
-- 5 conjuntos de caracteres (clásico, detallado, bloques, binario y mínimo).
-- Fondo negro o blanco, contraste, intensidad del color, ancho en caracteres, tamaño de letra y FPS.
-- Conserva el audio original. Botón para cancelar. Modo de prueba de 5 segundos.
-- Salida en MP4 (H.264 + AAC), compatible con casi todo.
+- **Vista previa en vivo**: el video se reproduce en ASCII mientras mueves los ajustes (pausa, barra para avanzar, cuadrícula y resolución de salida).
+- **Selector de color completo**:
+  - *Original*: usa los colores reales del video, con control de intensidad.
+  - *Un color*: cualquier color con selector, código hexadecimal y muestras rápidas.
+  - *Degradado*: dos colores (zonas oscuras → zonas claras).
+  - *Paleta*: 12 paletas listas (Fuego, Océano, Neón, Atardecer, Hielo, Arcoíris, Bosque, Matrix, Sepia, Gris, Cereza, Cobre).
+  - **Color de fondo** libre (también para fondos claros).
+- Conjuntos de caracteres (o los tuyos), umbral, contraste, invertir brillo, fuente, tamaño de letra y espaciado.
+- Arrastra y suelta el video sobre la ventana.
+- Modo claro y oscuro. Conserva el audio. Se puede cancelar.
+
+## Rapidez
+
+- Render en paralelo (usa todos los núcleos), los cuadros idénticos se reutilizan y el video se manda al codificador ya en YUV420.
+- **Usa la tarjeta de video** (NVIDIA NVENC, Intel QuickSync, AMD AMF o VideoToolbox) si tu PC la tiene; si falla, sigue solo con el procesador.
+- Tres perfiles: *Rápido*, *Equilibrado* y *Calidad*. Reducir los FPS de salida también acelera.
+- En una prueba de 1080p (8 s, 160 columnas) con un solo núcleo, la v2 tardó 5,3 s frente a 12,6 s de la v1.
 
 ## Usar el .exe (sin instalar Python)
 
-1. Ve a la pestaña **Releases** del repositorio (o a **Actions → último build → Artifacts**).
+1. Ve a **Releases** del repositorio (o a **Actions → último build → Artifacts**).
 2. Descarga `ASCIIVideoStudio.exe` y ábrelo con doble clic.
 3. Si Windows muestra *"Windows protegió tu PC"*, pulsa **Más información → Ejecutar de todos modos**
-   (el .exe no está firmado digitalmente, es normal en apps hechas con PyInstaller).
+   (el .exe no está firmado digitalmente).
+
+La interfaz usa **WebView2**, que ya viene con Windows 10/11. Si tu PC no lo tiene, la app abre el navegador automáticamente.
+
+## ¿Por qué esta interfaz y no Tkinter?
+
+La interfaz es una página web local (HTML/CSS/JS) dentro de una ventana nativa ligera (**pywebview**). El motor sigue siendo Python.
+Así se puede diseñar la UI/UX libremente con tecnologías web, sin llevar Electron ni un navegador completo (cientos de MB de RAM).
 
 ## Ejecutar desde el código
 
 ```bash
 pip install -r requirements.txt
-python run.py                      # abre la interfaz
-python run.py video.mp4 salida.mp4 --cols 160 --modo Color   # por terminal
+python run.py                       # abre la aplicación
+python run.py video.mp4 salida.mp4 --cols 160 --modo paleta --paleta Fuego   # por terminal
+python run.py --help
 ```
+
+Estructura:
+
+```
+ascii_video_studio/
+  engine.py   motor de conversión (render, colores, codificación)
+  player.py   vista previa en vivo
+  server.py   servidor local (127.0.0.1) y API
+  app.py      lanzador (ventana nativa o navegador)
+  cli.py      uso por terminal
+  ui/index.html   interfaz (se edita como una página web normal)
+```
+
+Para trabajar solo en el diseño: `python run.py`, y edita `ui/index.html` (recarga con F5 en el navegador, o abre la URL que muestra la consola cuando no hay ventana nativa).
 
 ## Cómo se genera el .exe en GitHub
 
-El archivo `.github/workflows/build-exe.yml` compila el `.exe` en un servidor Windows
-cada vez que haces `push` a `main`, y además **prueba que el .exe convierta un video**.
+`.github/workflows/build-exe.yml` compila el `.exe` en Windows en cada `push` a `main` y **hace dos pruebas**: que la app arranca (servidor, interfaz y ventana) y que convierte un video.
 
-- Build normal: queda en **Actions → (ejecución) → Artifacts → ASCIIVideoStudio-windows**.
-- Para publicar una versión descargable por todos, crea una etiqueta:
+- Build normal: **Actions → (ejecución) → Artifacts → ASCIIVideoStudio-windows**.
+- Para publicar una versión descargable:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v2.0.0
+git push origin v2.0.0
 ```
 
-GitHub compilará y adjuntará el `.exe` automáticamente en **Releases**.
+## Compilar en tu PC (opcional)
 
-## Compilar en tu propia PC (opcional)
-
-Doble clic en `build_exe.bat` (necesita Python 3.10 o superior). El resultado queda en `dist\ASCIIVideoStudio.exe`.
-
-## Consejos
-
-- Más detalle: sube el ancho (160–240 caracteres). Tarda más y el video sale más grande.
-- Video más liviano: baja los FPS a 15–20 o reduce el tamaño de letra.
-- Prueba siempre primero con "Solo los primeros 5 segundos".
+Doble clic en `build_exe.bat` (Python 3.10 o superior). Resultado: `dist\ASCIIVideoStudio.exe`.
 
 ## Licencia y créditos
 
-Creado por **Brother pablo moreno cordova** @BrotherMoreno](https://github.com/BrotherMoreno.
+Creado por **[TU NOMBRE]** ([@[tu-usuario-de-github]](https://github.com/[tu-usuario-de-github])).
 
 Licencia **Creative Commons Atribución-NoComercial 4.0 (CC BY-NC 4.0)**:
 
 - ✅ Puedes usarlo, copiarlo, modificarlo y compartirlo **sin fines comerciales**.
-- 🏷️ **Debes dar crédito**: menciona a [BrotherMoreno] (@[tu-usuario-de-github]), enlaza este repositorio y la licencia, e indica si hiciste cambios.
-- ❌ **No se permite el uso comercial** (venderlo, incluirlo en un producto o servicio de pago, etc.).
+- 🏷️ **Debes dar crédito**: menciona a [TU NOMBRE] (@[tu-usuario-de-github]), enlaza este repositorio y la licencia, e indica si hiciste cambios.
+- ❌ **No se permite el uso comercial**.
 
-Texto completo en `LICENSE`. Los componentes de terceros (OpenCV, NumPy, Pillow, imageio-ffmpeg y FFmpeg) conservan sus propias licencias.
-El video que tú generes con la app es tuyo; esta licencia cubre el programa, no tus videos.
+Texto completo en `LICENSE`. Los componentes de terceros (OpenCV, NumPy, Pillow, imageio-ffmpeg, FFmpeg, pywebview) conservan sus propias licencias.
+El video que generes con la app es tuyo; esta licencia cubre el programa, no tus videos.

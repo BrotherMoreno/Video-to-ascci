@@ -1,4 +1,8 @@
-"""Punto de entrada del .exe (PyInstaller). Sin argumentos abre la interfaz."""
+"""Punto de entrada del .exe (PyInstaller).
+
+  ASCIIVideoStudio.exe                       -> abre la aplicacion
+  ASCIIVideoStudio.exe video.mp4 salida.mp4  -> convierte por terminal
+"""
 import os
 import sys
 
@@ -9,8 +13,5 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        from ascii_video_studio.cli import main
-    else:
-        from ascii_video_studio.gui import main
-    main()
+    from ascii_video_studio.app import main
+    sys.exit(main())

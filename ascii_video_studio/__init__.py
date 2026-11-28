@@ -1,5 +1,5 @@
 """ASCII Video Studio: convierte videos en videos ASCII con color."""
-__version__ = "1.1.0"
+__version__ = "2.0.0"
 
 # EDITA ESTAS DOS LINEAS con tu nombre y tu usuario de GitHub:
 __author__ = "[TU NOMBRE]"

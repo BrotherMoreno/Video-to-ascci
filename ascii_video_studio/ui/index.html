@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>ASCII Video Studio</title>
+<style>
+:root{
+  --font-ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --font-head:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  --r:10px; --r-s:6px;
+}
+html[data-theme="dark"]{
+  --bg:#12141c; --rail:#181b26; --stage:#0d0f15; --line:#272b3a; --line-2:#323750;
+  --fg:#e8eaf3; --fg-2:#a4a9bf; --fg-3:#757b95;
+  --accent:#7ea2ff; --accent-ink:#0b1430; --accent-soft:#232c4d;
+  --field:#10121a; --danger:#ff7a7a; --ok:#6ee2a3;
+}
+html[data-theme="light"]{
+  --bg:#f1f2f6; --rail:#ffffff; --stage:#e8eaf1; --line:#e1e4ee; --line-2:#cdd2e2;
+  --fg:#181b27; --fg-2:#52587a; --fg-3:#80869f;
+  --accent:#3d6bff; --accent-ink:#ffffff; --accent-soft:#e6ecff;
+  --field:#f6f7fb; --danger:#d63b3b; --ok:#13875a;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--font-ui);overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.app{display:grid;grid-template-columns:340px 1fr;grid-template-rows:auto 1fr;height:100vh}
+header{grid-column:1/3;display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--rail)}
+header h1{font:600 19px/1 var(--font-head);margin:0;letter-spacing:.2px}
+header .file{color:var(--fg-2);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+header .sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line-2);border-radius:var(--r-s);padding:6px 11px;cursor:pointer;color:var(--fg);display:inline-flex;align-items:center;gap:7px}
+.ghost:hover{background:var(--accent-soft)}
+.ghost:disabled{opacity:.45;cursor:default;background:transparent}
+.ghost svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- panel de controles ---------- */
+.rail{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.rail-scroll{overflow-y:auto;flex:1;padding:4px 0 8px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+details{border-bottom:1px solid var(--line)}
+summary{list-style:none;cursor:pointer;padding:13px 18px;font:600 15px/1.2 var(--font-head);display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:7px;height:7px;border-right:1.6px solid var(--fg-3);border-bottom:1.6px solid var(--fg-3);transform:rotate(45deg);transition:transform .15s;margin-right:3px}
+details[open]>summary::after{transform:rotate(-135deg)}
+.sec{padding:2px 18px 16px;display:grid;gap:13px}
+.row{display:grid;gap:6px}
+.row>label,.lab{color:var(--fg-2);font-size:12.5px;display:flex;justify-content:space-between;gap:8px}
+.lab b{font-weight:500;color:var(--fg);font-variant-numeric:tabular-nums}
+.hint{color:var(--fg-3);font-size:12px}
+
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,var(--accent) var(--pct,0%),var(--line-2) var(--pct,0%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--fg);border:3px solid var(--accent)}
+input[type=range]::-moz-range-track{height:4px;border-radius:4px;background:var(--line-2)}
+input[type=range]::-moz-range-progress{height:4px;border-radius:4px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:var(--fg);border:3px solid var(--accent)}
+
+select,input[type=text]{width:100%;background:var(--field);border:1px solid var(--line-2);border-radius:var(--r-s);padding:7px 9px;color:var(--fg)}
+input[type=text].mono{font-family:Consolas,"Cascadia Mono",monospace;font-size:13px}
+
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--field);border:1px solid var(--line-2);border-radius:var(--r-s);padding:2px;gap:2px}
+.seg button{border:0;background:transparent;padding:6px 4px;border-radius:4px;cursor:pointer;color:var(--fg-2);font-size:13px}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.seg button:not([aria-pressed=true]):hover{background:var(--accent-soft)}
+
+.check{display:flex;align-items:center;gap:9px;cursor:pointer;color:var(--fg)}
+.check input{width:16px;height:16px;accent-color:var(--accent);margin:0}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+/* selector de color */
+.colorrow{display:flex;gap:8px;align-items:center}
+.well{position:relative;width:38px;height:34px;flex:none;border-radius:var(--r-s);border:1px solid var(--line-2);overflow:hidden;cursor:pointer}
+.well input{position:absolute;inset:-6px;width:60px;height:50px;opacity:0;cursor:pointer}
+.well span{position:absolute;inset:0;pointer-events:none}
+.swatches{display:flex;flex-wrap:wrap;gap:7px}
+.sw{width:22px;height:22px;border-radius:50%;border:2px solid transparent;box-shadow:0 0 0 1px var(--line-2);cursor:pointer;padding:0}
+.sw[aria-pressed=true]{border-color:var(--bg);box-shadow:0 0 0 2px var(--accent)}
+.gradbar{height:12px;border-radius:6px;border:1px solid var(--line-2)}
+.pal{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.pal button{background:transparent;border:1px solid transparent;border-radius:var(--r-s);padding:5px;cursor:pointer;display:grid;gap:5px;text-align:left;color:var(--fg-2);font-size:12px}
+.pal button i{display:block;height:18px;border-radius:4px}
+.pal button[aria-pressed=true]{border-color:var(--accent);color:var(--fg);background:var(--accent-soft)}
+.pal button:hover{border-color:var(--line-2)}
+
+.railfoot{padding:12px 18px 14px;border-top:1px solid var(--line);display:grid;gap:9px;background:var(--rail)}
+.primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:var(--r-s);padding:11px 14px;font-weight:650;cursor:pointer;font-size:14.5px}
+.primary:hover{filter:brightness(1.08)}
+.primary:disabled{opacity:.5;cursor:default}
+.bar{height:8px;border-radius:5px;background:var(--line-2);overflow:hidden}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .25s}
+.small{font-size:12px;color:var(--fg-3)}
+.credit{font-size:11.5px;color:var(--fg-3);line-height:1.4}
+.msg{font-size:13px;color:var(--fg-2)}
+.msg.err{color:var(--danger)}
+.msg.ok{color:var(--ok)}
+
+/* ---------- escenario ---------- */
+.main{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
+.stage{background:var(--stage);position:relative;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden}
+.stage img{max-width:100%;max-height:100%;display:none;object-fit:contain}
+.stage.has img{display:block}
+.empty{display:grid;gap:14px;justify-items:center;text-align:center;padding:30px;max-width:420px;border:1.5px dashed var(--line-2);border-radius:16px;margin:24px}
+.stage.has .empty{display:none}
+.empty h2{font:600 24px/1.2 var(--font-head);margin:0}
+.empty p{margin:0;color:var(--fg-2)}
+.drop{position:absolute;inset:12px;border:2px dashed var(--accent);border-radius:14px;background:color-mix(in srgb,var(--accent) 14%,transparent);display:none;align-items:center;justify-content:center;font:600 22px var(--font-head);pointer-events:none}
+body.dragging .drop{display:flex}
+.transport{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;padding:10px 18px;background:var(--rail);border-top:1px solid var(--line)}
+.transport .time{font-variant-numeric:tabular-nums;color:var(--fg-2);font-size:13px;min-width:92px;text-align:right}
+.stats{grid-column:1/4;display:flex;gap:22px;flex-wrap:wrap;color:var(--fg-2);font-size:12.5px}
+.stats b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.playbtn{width:38px;height:38px;border-radius:50%;padding:0;justify-content:center}
+
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:13.5px;max-width:80vw;display:none;z-index:9}
+.toast.show{display:block}
+
+@media (max-width:860px){
+  body{overflow:auto}
+  .app{display:block;height:auto}
+  .rail{border-right:0;border-bottom:1px solid var(--line)}
+  .stage{height:56vh}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>ASCII Video Studio</h1>
+    <span class="file" id="fileinfo">Ningún video abierto</span>
+    <span class="sp"></span>
+    <button class="ghost" id="themeBtn" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar tema">
+      <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span id="themeTxt">Modo claro</span>
+    </button>
+  </header>
+
+  <aside class="rail">
+    <div class="rail-scroll">
+      <details open>
+        <summary>Video</summary>
+        <div class="sec">
+          <button class="ghost" id="openBtn" style="justify-content:center">
+            <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Elegir video…
+          </button>
+          <input type="file" id="fileInput" accept="video/*,.mkv,.avi,.mov,.wmv,.flv,.gif" hidden>
+          <label class="check"><input type="checkbox" id="keep_audio" checked> Conservar el audio</label>
+          <label class="check"><input type="checkbox" id="short"> Solo los primeros 5 segundos (prueba)</label>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Conversión</summary>
+        <div class="sec" id="secConv"></div>
+      </details>
+
+      <details open>
+        <summary>Color</summary>
+        <div class="sec">
+          <div class="seg" id="modeSeg" role="group" aria-label="Modo de color"></div>
+          <div id="modeBody" style="display:grid;gap:13px"></div>
+          <div class="row" id="bgRow"><label>Color de fondo</label></div>
+        </div>
+      </details>
+
+      <details>
+        <summary>Apariencia</summary>
+        <div class="sec" id="secApp"></div>
+      </details>
+
+      <details>
+        <summary>Salida</summary>
+        <div class="sec" id="secOut"></div>
+      </details>
+    </div>
+
+    <div class="railfoot">
+      <button class="primary" id="goBtn" disabled>Crear video ASCII</button>
+      <div id="progBox" style="display:none;gap:7px">
+        <div class="bar"><div id="progFill"></div></div>
+        <div class="small" id="progTxt"></div>
+        <button class="ghost" id="cancelBtn" style="justify-content:center">Cancelar</button>
+      </div>
+      <div id="doneBox" class="btns" style="display:none">
+        <button class="ghost" id="playOut" style="justify-content:center">Abrir video</button>
+        <button class="ghost" id="showOut" style="justify-content:center">Mostrar carpeta</button>
+      </div>
+      <div class="msg" id="msg"></div>
+      <div class="credit" id="credit"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="stage" id="stage">
+      <img id="pv" alt="Vista previa del video en ASCII">
+      <div class="empty">
+        <h2>Suelta un video aquí</h2>
+        <p>Verás cómo queda en ASCII en tiempo real y podrás ajustar el color, los caracteres y el detalle mientras se reproduce.</p>
+        <button class="primary" id="openBtn2">Elegir video…</button>
+      </div>
+      <div class="drop">Suelta el video para abrirlo</div>
+    </div>
+    <div class="transport">
+      <button class="ghost playbtn" id="playBtn" title="Reproducir o pausar (barra espaciadora)" aria-label="Pausa" disabled></button>
+      <input type="range" id="seek" min="0" max="100" value="0" step="1" aria-label="Posición del video" disabled>
+      <span class="time" id="time">0:00 / 0:00</span>
+      <div class="stats">
+        <span>Cuadro <b id="stFrames">–</b></span>
+        <span>Cuadrícula <b id="stGrid">–</b></span>
+        <span>Resolución de salida <b id="stRes">–</b></span>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+const TOKEN = document.querySelector('meta[name=token]').content;
+const $ = (s, r=document) => r.querySelector(s);
+const el = (tag, attrs={}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v; else if (k === 'html') e.innerHTML = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  kids.flat().forEach(c => e.append(c)); return e;
+};
+const api = async (path, body) => {
+  const r = await fetch(path, {method: body === undefined ? 'GET' : 'POST',
+    headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  let j = {}; try { j = await r.json(); } catch(_){}
+  if (!r.ok || j.ok === false) throw new Error(j.error || ('Error ' + r.status));
+  return j;
+};
+const toast = (m, ms=4200) => { const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'), ms); };
+
+/* ---------------- estado de ajustes ---------------- */
+const DEFAULTS = {
+  cols:120, threshold:0, contrast:1.3, invert:false, charset:'Clasico', chars:' .:-=+*#%@',
+  color_mode:'Original', color1:'#3ddc84', color2:'#ff4fd8', palette:'Fuego', color_boost:1.3,
+  bg_color:'#000000', font:'Automatica', font_size:12, gap_h:0, gap_v:0,
+  fps:0, keep_audio:true, short:false, quality:'equilibrado', use_gpu:true
+};
+let S = {...DEFAULTS};
+let CAT = null, ST = null;
+let pushTimer = null;
+const push = () => { clearTimeout(pushTimer); pushTimer = setTimeout(() => api('/api/settings', S).catch(e => toast(e.message)), 40); };
+
+/* ---------------- tema ---------------- */
+function setTheme(t){
+  document.documentElement.dataset.theme = t;
+  $('#themeTxt').textContent = t === 'dark' ? 'Modo claro' : 'Modo oscuro';
+  try { localStorage.setItem('asciiTheme', t); } catch(_){}
+}
+(function(){ let t=null; try{ t=localStorage.getItem('asciiTheme'); }catch(_){}
+  if(!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; setTheme(t); })();
+$('#themeBtn').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+/* ---------------- controles reutilizables ---------------- */
+const registry = [];   // para refrescar al restablecer
+function slider(host, label, key, min, max, step, fmt=v=>v, live=true){
+  const out = el('b'); const inp = el('input', {type:'range', min, max, step, 'aria-label':label});
+  const sync = () => { inp.value = S[key]; out.textContent = fmt(+S[key]); inp.style.setProperty('--pct', ((S[key]-min)/(max-min)*100)+'%'); };
+  inp.oninput = () => { S[key] = +inp.value; sync(); push(); };
+  host.append(el('div', {class:'row'}, el('div', {class:'lab'}, el('span', {}, label), out), inp));
+  registry.push(sync); sync();
+}
+function check(host, label, key){
+  const inp = el('input', {type:'checkbox'});
+  inp.onchange = () => { S[key] = inp.checked; push(); };
+  host.append(el('label', {class:'check'}, inp, label));
+  registry.push(() => inp.checked = !!S[key]); inp.checked = !!S[key];
+  return inp;
+}
+function segmented(host, items, key, onchange){
+  host.innerHTML = '';
+  items.forEach(([val, txt]) => {
+    const b = el('button', {type:'button', 'aria-pressed': S[key] === val}, txt);
+    b.onclick = () => { S[key] = val; [...host.children].forEach(c => c.setAttribute('aria-pressed', c === b)); push(); onchange && onchange(); };
+    host.append(b);
+  });
+}
+const HEX = /^#[0-9a-fA-F]{6}$/;
+function colorPicker(host, key, presets, onchange){
+  const well = el('span'); const pick = el('input', {type:'color', 'aria-label':'Elegir color'});
+  const hex = el('input', {type:'text', class:'mono', maxlength:7, 'aria-label':'Color en hexadecimal'});
+  const sw = el('div', {class:'swatches'});
+  const set = (v, fromUser=true) => {
+    S[key] = v.toLowerCase(); well.style.background = S[key]; pick.value = S[key]; hex.value = S[key];
+    [...sw.children].forEach(b => b.setAttribute('aria-pressed', b.dataset.c === S[key]));
+    if (fromUser) { push(); onchange && onchange(); }
+  };
+  presets.forEach(c => { const b = el('button', {class:'sw', type:'button', 'data-c':c, title:c, 'aria-label':'Color '+c, 'aria-pressed':false}); b.style.background = c; b.onclick = () => set(c); sw.append(b); });
+  pick.oninput = () => set(pick.value);
+  hex.oninput = () => { let v = hex.value.trim(); if (v && v[0] !== '#') v = '#'+v; if (HEX.test(v)) set(v); };
+  host.append(el('div', {class:'colorrow'}, el('label', {class:'well'}, well, pick), hex), sw);
+  set(S[key], false);
+  registry.push(() => set(S[key], false));
+}
+
+const COLORS = ['#ffffff','#3ddc84','#00e5ff','#4f8cff','#9b6bff','#ff4fd8','#ff5a5a','#ffb000','#ffe14d','#ff8a3d','#b6ff3d','#9aa3b2'];
+const BG_COLORS = ['#000000','#0b1020','#111111','#1b1b2f','#00140a','#ffffff','#f5efe0','#e8f0ff'];
+
+/* ---------------- construccion de la interfaz ---------------- */
+function buildUI(){
+  const c = $('#secConv');
+  slider(c, 'Columnas (más = más detalle)', 'cols', 40, 320, 2, v => v);
+  slider(c, 'Umbral (oculta lo oscuro)', 'threshold', 0, 100, 1, v => v + '%');
+  slider(c, 'Contraste', 'contrast', 0.5, 2.5, 0.05, v => v.toFixed(2));
+  const charSel = el('select', {'aria-label':'Conjunto de caracteres'}, ...Object.keys(CAT.charsets).map(k => el('option', {value:k}, k)));
+  const charTxt = el('input', {type:'text', class:'mono', 'aria-label':'Caracteres (de oscuro a claro)'});
+  charSel.onchange = () => { S.charset = charSel.value; S.chars = CAT.charsets[S.charset]; charTxt.value = S.chars; push(); };
+  charTxt.oninput = () => { S.chars = charTxt.value; push(); };
+  c.append(el('div', {class:'row'}, el('label', {}, 'Caracteres'), charSel, charTxt, el('span', {class:'hint'}, 'De oscuro a claro. Puedes escribir los tuyos.')));
+  const inv = check(c, 'Invertir brillo', 'invert');
+  c.append(el('button', {class:'ghost', style:'justify-content:center', onclick: resetAll}, 'Restablecer ajustes'));
+  registry.push(() => { charSel.value = S.charset; charTxt.value = S.chars; });
+  charSel.value = S.charset; charTxt.value = S.chars;
+
+  segmented($('#modeSeg'), CAT.color_modes.map(m => [m, m]), 'color_mode', renderModeBody);
+  renderModeBody();
+  colorPicker($('#bgRow'), 'bg_color', BG_COLORS);
+}
+
+function renderModeBody(){
+  const b = $('#modeBody'); b.innerHTML = '';
+  if (S.color_mode === 'Original') {
+    const h = el('div'); slider(h, 'Intensidad del color', 'color_boost', 0.5, 2.5, 0.05, v => v.toFixed(2)); b.append(h);
+    b.append(el('span', {class:'hint'}, 'Usa los colores reales del video.'));
+  } else if (S.color_mode === 'Un color') {
+    const h = el('div', {class:'row'}, el('label', {}, 'Color de los caracteres')); colorPicker(h, 'color1', COLORS); b.append(h);
+  } else if (S.color_mode === 'Degradado') {
+    const bar = el('div', {class:'gradbar'});
+    const upd = () => bar.style.background = `linear-gradient(to right, ${S.color1}, ${S.color2})`;
+    const h1 = el('div', {class:'row'}, el('label', {}, 'Zonas oscuras')); colorPicker(h1, 'color1', COLORS, upd);
+    const h2 = el('div', {class:'row'}, el('label', {}, 'Zonas claras')); colorPicker(h2, 'color2', COLORS, upd);
+    b.append(h1, h2, bar,
+      el('button', {class:'ghost', style:'justify-content:center', onclick:() => { [S.color1, S.color2] = [S.color2, S.color1]; push(); registry.forEach(f => f()); upd(); }}, 'Intercambiar colores'));
+    upd();
+  } else {
+    const grid = el('div', {class:'pal'});
+    Object.entries(CAT.palettes).forEach(([name, stops]) => {
+      const chip = el('i'); chip.style.background = `linear-gradient(to right, ${stops.join(',')})`;
+      const btn = el('button', {type:'button', 'aria-pressed': S.palette === name, title:name}, chip, name);
+      btn.onclick = () => { S.palette = name; [...grid.children].forEach(c => c.setAttribute('aria-pressed', c === btn)); push(); };
+      grid.append(btn);
+    });
+    b.append(grid, el('span', {class:'hint'}, 'El brillo del video elige el color: de oscuro a claro.'));
+  }
+}
+
+function buildApp(){
+  const a = $('#secApp');
+  const fsel = el('select', {'aria-label':'Fuente'}, ...CAT.fonts.map(f => el('option', {value:f}, f)));
+  fsel.onchange = () => { S.font = fsel.value; push(); };
+  a.append(el('div', {class:'row'}, el('label', {}, 'Fuente'), fsel));
+  registry.push(() => fsel.value = S.font); fsel.value = S.font;
+  slider(a, 'Tamaño de letra', 'font_size', 6, 24, 1, v => v + ' px');
+  slider(a, 'Espacio vertical', 'gap_v', 0, 10, 1, v => v + ' px');
+  slider(a, 'Espacio horizontal', 'gap_h', 0, 10, 1, v => v + ' px');
+
+  const o = $('#secOut');
+  const q = el('div', {class:'seg', role:'group', 'aria-label':'Calidad'});
+  segmented(q, [['rapido','Rápido'],['equilibrado','Equilibrado'],['calidad','Calidad']], 'quality');
+  registry.push(() => [...q.children].forEach((b,i) => b.setAttribute('aria-pressed', ['rapido','equilibrado','calidad'][i] === S.quality)));
+  o.append(el('div', {class:'row'}, el('label', {}, 'Velocidad frente a calidad'), q));
+  slider(o, 'FPS de salida (0 = los del original)', 'fps', 0, 60, 1, v => v === 0 ? 'original' : v);
+  const gpuChk = check(o, 'Usar la tarjeta de video si se puede', 'use_gpu');
+  o.append(el('span', {class:'hint', id:'gpuHint'}, ''));
+}
+
+function resetAll(){
+  const keep = {keep_audio:S.keep_audio, short:S.short, quality:S.quality, use_gpu:S.use_gpu};
+  S = {...DEFAULTS, ...keep};
+  renderModeBody(); [...$('#modeSeg').children].forEach((b,i) => b.setAttribute('aria-pressed', CAT.color_modes[i] === S.color_mode));
+  registry.forEach(f => f()); push();
+}
+
+/* ---------------- video: abrir, soltar, reproducir ---------------- */
+async function uploadFile(file){
+  if (!file) return;
+  toast('Cargando ' + file.name + '…', 60000);
+  try {
+    const r = await fetch('/api/upload?name=' + encodeURIComponent(file.name), {method:'POST', headers:{'X-Token':TOKEN}, body:file});
+    const j = await r.json(); if (!r.ok || j.ok === false) throw new Error(j.error || 'No se pudo abrir el video');
+    toast('Video cargado');
+  } catch(e){ toast(e.message); }
+}
+async function openVideo(){
+  if (ST && ST.native_dialogs) { try { await api('/api/dialog/open', {}); } catch(e){ toast(e.message); } }
+  else $('#fileInput').click();
+}
+$('#openBtn').onclick = $('#openBtn2').onclick = openVideo;
+$('#fileInput').onchange = e => { uploadFile(e.target.files[0]); e.target.value = ''; };
+let dragDepth = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', e => { dragDepth = Math.max(0, dragDepth-1); if (!dragDepth) document.body.classList.remove('dragging'); });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging'); uploadFile(e.dataTransfer.files[0]); });
+
+const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
+const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>';
+$('#playBtn').onclick = () => api('/api/play', {playing: !(ST && ST.playing)}).catch(()=>{});
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); $('#playBtn').click(); }
+});
+let seeking = false, seekT = 0;
+const seek = $('#seek');
+seek.addEventListener('pointerdown', () => seeking = true);
+seek.addEventListener('pointerup', () => { seeking = false; api('/api/seek', {frame:+seek.value}).catch(()=>{}); });
+seek.addEventListener('input', () => {
+  seek.style.setProperty('--pct', (seek.value / Math.max(1, seek.max) * 100) + '%');
+  const n = performance.now(); if (n - seekT > 70) { seekT = n; api('/api/seek', {frame:+seek.value}).catch(()=>{}); }
+});
+
+$('#goBtn').onclick = async () => { try { await api('/api/convert', {}); } catch(e){ toast(e.message); } };
+$('#cancelBtn').onclick = () => api('/api/cancel', {}).catch(()=>{});
+$('#playOut').onclick = () => api('/api/reveal', {}).catch(()=>{});
+$('#showOut').onclick = () => api('/api/reveal', {folder:true}).catch(()=>{});
+$('#keep_audio').onchange = e => { S.keep_audio = e.target.checked; push(); };
+$('#short').onchange = e => { S.short = e.target.checked; push(); };
+
+/* ---------------- vista previa (MJPEG) ---------------- */
+let streamOn = false;
+function startStream(){
+  const pv = $('#pv'); streamOn = true;
+  pv.src = '/stream?t=' + encodeURIComponent(TOKEN) + '&r=' + Date.now();
+  pv.onerror = () => { if (streamOn) setTimeout(startStream, 1000); };
+}
+
+/* ---------------- sondeo del estado ---------------- */
+const fmtT = s => { s = Math.max(0, Math.round(s)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
+let lastVideo = null, lastFrameId = -1;
+async function poll(){
+  try {
+    ST = await api('/api/status');
+  } catch(e){ setTimeout(poll, 1000); return; }
+  const v = ST.video;
+  $('#openBtn2').style.display = v ? 'none' : '';
+  $('#fileinfo').textContent = v ? `${v.name} · ${v.w}×${v.h} · ${v.fps} fps · ${fmtT(v.duration)}` : 'Ningún video abierto';
+  if (v && v.path !== lastVideo) { lastVideo = v.path; if (!streamOn) startStream(); push(); }
+  $('#stage').classList.toggle('has', !!v && ST.frame_id > 0);
+  $('#playBtn').disabled = !v; seek.disabled = !v;
+  $('#playBtn').innerHTML = ST.playing ? ICON_PAUSE : ICON_PLAY;
+  $('#playBtn').setAttribute('aria-label', ST.playing ? 'Pausa' : 'Reproducir');
+  const total = ST.total || (v && v.total) || 0;
+  if (total) { seek.max = Math.max(total - 1, 1); if (!seeking) { seek.value = ST.pos; seek.style.setProperty('--pct', (ST.pos / Math.max(1, seek.max) * 100) + '%'); } }
+  const fps = (v && v.fps) || 30;
+  $('#time').textContent = `${fmtT(ST.pos / fps)} / ${fmtT(total / fps)}`;
+  $('#stFrames').textContent = total ? `${ST.pos} / ${total}` : '–';
+  $('#stGrid').textContent = ST.grid[0] ? `${ST.grid[0]} × ${ST.grid[1]}` : '–';
+  $('#stRes').textContent = ST.res[0] ? `${ST.res[0]} × ${ST.res[1]} px` : '–';
+  $('#credit').textContent = `Por ${ST.author} (${ST.github}) · ${ST.license} · solo uso no comercial · v${ST.version}`;
+  const gh = $('#gpuHint'); if (gh) gh.textContent = ST.gpu === '?' ? 'Buscando tarjeta compatible…' : (ST.gpu === 'cpu' ? 'No se encontró una tarjeta compatible: se usará el procesador.' : 'Detectada: ' + ST.gpu);
+
+  const conv = ST.converting;
+  $('#goBtn').style.display = conv ? 'none' : '';
+  $('#goBtn').disabled = !v;
+  $('#progBox').style.display = conv ? 'grid' : 'none';
+  $('#doneBox').style.display = (!conv && ST.out_path) ? 'grid' : 'none';
+  if (conv) {
+    $('#progFill').style.width = (ST.progress * 100) + '%';
+    const eta = ST.eta != null ? ` · faltan ${fmtT(ST.eta)}` : '';
+    const sp = ST.speed ? ` · ${ST.speed.toFixed(0)} cuadros/s` : '';
+    $('#progTxt').textContent = `${Math.round(ST.progress * 100)} %${eta}${sp}`;
+  }
+  const m = $('#msg'); m.textContent = ST.error || ST.message || '';
+  m.className = 'msg' + (ST.error ? ' err' : (ST.out_path ? ' ok' : ''));
+  setTimeout(poll, conv ? 300 : 400);
+}
+
+/* ---------------- arranque ---------------- */
+(async function init(){
+  try { CAT = await api('/api/catalogs'); } catch(e){ toast('No se pudo conectar con la aplicación'); return; }
+  buildUI(); buildApp();
+  api('/api/settings', S).catch(()=>{});
+  poll();
+  setInterval(() => api('/api/ping', {}).catch(()=>{}), 2000);
+})();
+</script>
+</body>
+</html>

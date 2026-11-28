@@ -32,13 +32,27 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed
           --name ASCIIVideoStudio
           --collect-all imageio_ffmpeg
+          --collect-all webview
+          --collect-all pythonnet
+          --collect-all clr_loader
+          --add-data "ascii_video_studio/ui;ascii_video_studio/ui"
+          --exclude-module tkinter
           run.py
 
-      - name: Prueba rapida del .exe (convierte un video de prueba)
+      - name: Prueba 1 - la aplicacion arranca (servidor + interfaz + ventana)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\dist\ASCIIVideoStudio.exe -ArgumentList "--selftest","selftest.json" -Wait -PassThru
+          Get-Content selftest.json
+          if ($p.ExitCode -ne 0) { throw "La aplicacion no paso la autoprueba (codigo $($p.ExitCode))" }
+          $r = Get-Content selftest.json | ConvertFrom-Json
+          if ($r.webview_import -ne $true) { Write-Warning "pywebview no se pudo cargar en el .exe: la app abrira el navegador en vez de su propia ventana." }
+
+      - name: Prueba 2 - el .exe convierte un video
         shell: pwsh
         run: |
           python -c "import cv2, numpy as np; w=cv2.VideoWriter('test.mp4', cv2.VideoWriter_fourcc(*'mp4v'), 24, (320,180)); [w.write(np.full((180,320,3), (i*8 % 255, 120, 255 - i*8 % 255), np.uint8)) for i in range(48)]; w.release()"
-          Start-Process -FilePath .\dist\ASCIIVideoStudio.exe -ArgumentList "test.mp4","out.mp4","--cols","60","--sin-audio" -Wait -NoNewWindow
+          Start-Process -FilePath .\dist\ASCIIVideoStudio.exe -ArgumentList "test.mp4","out.mp4","--cols","60","--modo","paleta","--paleta","Neon","--sin-audio" -Wait -NoNewWindow
           if (-not (Test-Path out.mp4) -or (Get-Item out.mp4).Length -lt 1000) { throw "El .exe no pudo generar el video de prueba" }
           Write-Host "OK: el .exe convirtio el video de prueba"
 

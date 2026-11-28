@@ -1,11 +1,22 @@
-"""Motor de conversion: video -> video ASCII (con color y audio)."""
+"""Motor de conversion: video -> video ASCII (con color, audio y encode rapido).
 
+Optimizaciones principales respecto a la v1:
+  * Todo el render de pixeles se hace en uint8 con OpenCV (sin arrays float32 5-D).
+  * Frames renderizados en paralelo (hilos) y escritos en orden.
+  * Frames identicos consecutivos se reutilizan sin volver a renderizar.
+  * Los frames se mandan a ffmpeg ya en YUV420 (la mitad de bytes, sin swscale).
+  * Encoder por GPU (NVENC / QuickSync / AMF / VideoToolbox) si esta disponible.
+  * Los frames que se descartan por bajar FPS no se decodifican por completo.
+"""
+
+import collections
 import os
 import subprocess
 import sys
 import tempfile
-import time
-from dataclasses import dataclass
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, fields, replace
 from functools import lru_cache
 
 import cv2
@@ -18,6 +29,10 @@ try:
 except Exception:
     FFMPEG = "ffmpeg"
 
+# --------------------------------------------------------------------------
+# Catalogos
+# --------------------------------------------------------------------------
+
 # Conjuntos de caracteres ordenados de MAS OSCURO a MAS CLARO
 CHARSETS = {
     "Clasico": " .:-=+*#%@",
@@ -27,14 +42,22 @@ CHARSETS = {
     "Minimo": " .oO@",
 }
 
-# Modo de color -> color fijo (None = usa el color real del video)
-MODES = {
-    "Color": None,
-    "Escala de grises": (255, 255, 255),
-    "Verde Matrix": (60, 255, 90),
-    "Ambar retro": (255, 176, 0),
-    "Cian neon": (0, 240, 255),
-    "Azul suave": (96, 150, 255),
+COLOR_MODES = ["Original", "Un color", "Degradado", "Paleta"]
+
+# Paletas: lista de colores de oscuro (poco brillo) a claro (mucho brillo)
+PALETTES = {
+    "Fuego": ["#2b0000", "#c1121f", "#ff7b00", "#ffd60a", "#fffbe6"],
+    "Oceano": ["#001d3d", "#0077b6", "#00b4d8", "#90e0ef", "#ffffff"],
+    "Neon": ["#12002b", "#7b2ff7", "#f107a3", "#00f5d4", "#eafffb"],
+    "Atardecer": ["#240046", "#9d0208", "#f48c06", "#ffd166", "#fff1d0"],
+    "Hielo": ["#0b132b", "#3a506b", "#5bc0be", "#cdeffd", "#ffffff"],
+    "Arcoiris": ["#ff0040", "#ff9900", "#ffee00", "#00d26a", "#00a2ff", "#8a2be2"],
+    "Bosque": ["#0b2e13", "#1b7f3b", "#7bd389", "#e9ffd9"],
+    "Matrix": ["#001a05", "#00a63a", "#6bff8f", "#eafff0"],
+    "Sepia": ["#1a0f08", "#6f4e37", "#c9a27e", "#fff3e0"],
+    "Gris": ["#000000", "#ffffff"],
+    "Cereza": ["#1a0010", "#8e0b4a", "#ff4d8d", "#ffd1e3"],
+    "Cobre": ["#1b0f0a", "#7a3e1d", "#d98b4a", "#ffe2b8"],
 }
 
 FONT_CANDIDATES = [
@@ -49,30 +72,109 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
 ]
 
+QUALITY = {
+    # nombre: (preset x264, crf)
+    "rapido": ("ultrafast", 26),
+    "equilibrado": ("veryfast", 22),
+    "calidad": ("medium", 18),
+}
+
 
 class Cancelled(Exception):
     """El usuario cancelo la conversion."""
 
 
-@dataclass
+# --------------------------------------------------------------------------
+# Ajustes
+# --------------------------------------------------------------------------
+
+def hex_to_rgb(h, default=(0, 0, 0)):
+    try:
+        h = str(h).strip().lstrip("#")
+        if len(h) == 3:
+            h = "".join(c * 2 for c in h)
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except Exception:
+        return default
+
+
+@dataclass(frozen=True)
 class Settings:
+    # --- conversion ---
     cols: int = 140
     charset: str = "Clasico"
     chars: str = ""            # si tiene 2+ caracteres, reemplaza al conjunto elegido
     threshold: int = 0         # 0-100: por debajo de este brillo se deja vacio
-    font_path: str = ""        # "" = fuente automatica
-    gap_h: int = 0             # espacio extra horizontal por celda (px)
-    gap_v: int = 0             # espacio extra vertical por celda (px)
-    mode: str = "Color"
-    bg_white: bool = False
-    font_size: int = 12
     contrast: float = 1.3
-    color_boost: float = 1.3
     invert: bool = False
+    # --- color ---
+    color_mode: str = "Original"   # Original | Un color | Degradado | Paleta
+    color1: str = "#3ddc84"
+    color2: str = "#ff4fd8"
+    palette: str = "Fuego"
+    color_boost: float = 1.3       # intensidad del color (solo modo Original)
+    bg_color: str = "#000000"
+    # --- apariencia ---
+    font_size: int = 12
+    font_path: str = ""
+    gap_h: int = 0
+    gap_v: int = 0
+    # --- salida ---
     max_seconds: float = 0.0   # 0 = video completo
     fps: float = 0.0           # 0 = igual al original
     keep_audio: bool = True
+    quality: str = "equilibrado"
+    use_gpu: bool = True
+    workers: int = 0           # 0 = automatico
 
+    @staticmethod
+    def from_dict(d):
+        """Crea Settings desde un dict (p. ej. JSON de la interfaz), validando."""
+        base = Settings()
+        out = {}
+        for f in fields(Settings):
+            if f.name not in d:
+                continue
+            v, default = d[f.name], getattr(base, f.name)
+            try:
+                if isinstance(default, bool):
+                    v = bool(v)
+                elif isinstance(default, int):
+                    v = int(round(float(v)))
+                elif isinstance(default, float):
+                    v = float(v)
+                else:
+                    v = str(v)
+            except (TypeError, ValueError):
+                continue
+            out[f.name] = v
+        s = replace(base, **out)
+        return replace(
+            s,
+            cols=min(max(s.cols, 20), 500),
+            threshold=min(max(s.threshold, 0), 100),
+            contrast=min(max(s.contrast, 0.3), 3.0),
+            color_boost=min(max(s.color_boost, 0.3), 3.0),
+            font_size=min(max(s.font_size, 5), 40),
+            gap_h=min(max(s.gap_h, 0), 16),
+            gap_v=min(max(s.gap_v, 0), 16),
+            fps=min(max(s.fps, 0.0), 120.0),
+            max_seconds=max(s.max_seconds, 0.0),
+            charset=s.charset if s.charset in CHARSETS else "Clasico",
+            color_mode=s.color_mode if s.color_mode in COLOR_MODES else "Original",
+            palette=s.palette if s.palette in PALETTES else "Fuego",
+            quality=s.quality if s.quality in QUALITY else "equilibrado",
+        )
+
+
+def chars_of(s):
+    """Conjunto de caracteres efectivo (personalizado o el elegido)."""
+    return s.chars if len(s.chars) >= 2 else CHARSETS[s.charset]
+
+
+# --------------------------------------------------------------------------
+# Fuentes y atlas de glifos
+# --------------------------------------------------------------------------
 
 def available_fonts():
     """Fuentes monoespaciadas encontradas en el sistema: {nombre: ruta}."""
@@ -82,11 +184,6 @@ def available_fonts():
             name = os.path.splitext(os.path.basename(path))[0]
             fonts.setdefault(name, path)
     return fonts
-
-
-def chars_of(s):
-    """Conjunto de caracteres efectivo (personalizado o el elegido)."""
-    return s.chars if len(s.chars) >= 2 else CHARSETS[s.charset]
 
 
 def load_font(size, font_path=""):
@@ -102,7 +199,7 @@ def load_font(size, font_path=""):
 
 @lru_cache(maxsize=8)
 def build_atlas(chars, font_size, font_path="", gap_h=0, gap_v=0):
-    """Dibuja cada caracter una sola vez. Devuelve (mascaras, ancho, alto)."""
+    """Dibuja cada caracter una sola vez. Devuelve (mascaras uint8, ancho, alto)."""
     font = load_font(font_size, font_path)
     ascent, descent = font.getmetrics()
     gw = max(2, int(round(font.getlength("M"))))
@@ -112,11 +209,11 @@ def build_atlas(chars, font_size, font_path="", gap_h=0, gap_v=0):
     ch = gh + gap_v
     cw += cw % 2          # celdas pares: lo exige yuv420p
     ch += ch % 2
-    masks = np.zeros((len(chars), ch, cw), dtype=np.float32)
+    masks = np.zeros((len(chars), ch, cw), dtype=np.uint8)
     for i, c in enumerate(chars):
         img = Image.new("L", (cw, ch), 0)
         ImageDraw.Draw(img).text((gap_h // 2, gap_v // 2), c, fill=255, font=font)
-        masks[i] = np.asarray(img, dtype=np.float32) / 255.0
+        masks[i] = np.asarray(img, dtype=np.uint8)
     return masks, cw, ch
 
 
@@ -126,51 +223,133 @@ def grid_size(w, h, cols, cw, ch):
     return cols, rows
 
 
+# --------------------------------------------------------------------------
+# Preparacion (tablas precalculadas segun los ajustes)
+# --------------------------------------------------------------------------
+
+def _gradient_lut(stops_hex):
+    """Tabla 256x3 (BGR, uint8) interpolando los colores de la lista."""
+    rgb = np.array([hex_to_rgb(h) for h in stops_hex], dtype=np.float32)
+    xs = np.linspace(0, 255, len(rgb))
+    grid = np.arange(256, dtype=np.float32)
+    lut = np.stack([np.interp(grid, xs, rgb[:, c]) for c in range(3)], axis=1)
+    return lut[:, ::-1].round().clip(0, 255).astype(np.uint8)   # RGB -> BGR
+
+
+class Prepared:
+    """Todo lo que depende solo de los ajustes (se calcula una vez)."""
+
+    def __init__(self, s: Settings):
+        self.s = s
+        self.chars = chars_of(s)
+        self.atlas = build_atlas(self.chars, s.font_size, s.font_path, s.gap_h, s.gap_v)
+        self.masks, self.cw, self.ch = self.atlas
+        n = len(self.chars)
+
+        bg = hex_to_rgb(s.bg_color)
+        self.bg_bgr = (bg[2], bg[1], bg[0])
+        self.bg_light = (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) > 140
+        self.bg_black = (sum(bg) == 0)
+
+        x = np.arange(256, dtype=np.float32) / 255.0
+        g = np.clip((x - 0.5) * s.contrast + 0.5, 0.0, 1.0)
+        if s.invert:
+            g = 1.0 - g
+        self.lut_gray = (g * 255).round().astype(np.uint8)            # brillo final 0..255
+
+        dens = (1.0 - g) if self.bg_light else g                       # "tinta" 0..1
+        idx = np.clip((dens * (n - 1)).round(), 0, n - 1)
+        if s.threshold > 0:
+            idx = np.where(dens < s.threshold / 100.0, 0, idx)
+        self.lut_idx = idx.astype(np.uint8)       # indexado por el brillo ORIGINAL 0..255
+
+        self.palette_lut = None
+        if s.color_mode == "Degradado":
+            self.palette_lut = _gradient_lut([s.color1, s.color2])
+        elif s.color_mode == "Paleta":
+            self.palette_lut = _gradient_lut(PALETTES[s.palette])
+        self.solid_bgr = np.array(hex_to_rgb(s.color1)[::-1], dtype=np.float32)
+
+
+@lru_cache(maxsize=4)
+def prepare(s: Settings) -> Prepared:
+    return Prepared(s)
+
+
+# --------------------------------------------------------------------------
+# Render de un frame
+# --------------------------------------------------------------------------
+
+def make_small(frame_bgr, cols, rows):
+    return cv2.resize(frame_bgr, (cols, rows), interpolation=cv2.INTER_AREA)
+
+
+def _cell_colors(small, gray_final, p: Prepared):
+    """Color BGR (uint8) de cada celda, segun el modo de color."""
+    s = p.s
+    g01 = gray_final.astype(np.float32) / 255.0
+    if s.color_mode in ("Degradado", "Paleta"):
+        return p.palette_lut[gray_final]
+    if s.color_mode == "Un color":
+        base = p.solid_bgr
+        if p.bg_light:
+            fg = np.broadcast_to(base * 0.85, small.shape).copy()
+        else:
+            fg = base[None, None, :] * (0.30 + 0.70 * g01[..., None])
+        return fg.clip(0, 255).astype(np.uint8)
+    # Original
+    fg = small
+    if s.color_boost != 1.0:
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
+        hsv[..., 1] = np.clip(hsv[..., 1] * s.color_boost, 0, 255)
+        hsv[..., 2] = np.clip(hsv[..., 2] * (1.0 + (s.color_boost - 1.0) * 0.4), 0, 255)
+        fg = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    if not p.bg_light:
+        f = fg.astype(np.float32)
+        peak = f.max(axis=2, keepdims=True)
+        f = np.where(peak > 1, f * (255.0 / np.maximum(peak, 1)), f)
+        f = f * (0.35 + 0.65 * g01[..., None])
+        return f.clip(0, 255).astype(np.uint8)
+    return fg
+
+
+def render_small(small, p: Prepared):
+    """Imagen BGR final a partir del frame ya reducido a cols x rows."""
+    rows, cols = small.shape[:2]
+    cw, ch = p.cw, p.ch
+
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    idx = p.lut_idx[gray]                                   # (R, C) indices de caracter
+    glyph = np.take(p.masks, idx, axis=0)                   # (R, C, ch, cw) uint8
+    alpha = np.ascontiguousarray(glyph.transpose(0, 2, 1, 3)).reshape(rows * ch, cols * cw)
+
+    fg = _cell_colors(small, p.lut_gray[gray], p)
+    fg_up = cv2.resize(fg, (cols * cw, rows * ch), interpolation=cv2.INTER_NEAREST)
+
+    a3 = cv2.merge((alpha, alpha, alpha))
+    out = cv2.multiply(fg_up, a3, scale=1.0 / 255.0)
+    if not p.bg_black:
+        bgpart = cv2.multiply(cv2.bitwise_not(a3), p.bg_bgr + (0,), scale=1.0 / 255.0)
+        out = cv2.add(out, bgpart)
+    return out
+
+
 def render_frame(frame_bgr, cols, rows, atlas, s: Settings):
-    """Convierte un frame BGR a una imagen BGR hecha de caracteres."""
-    masks, cw, ch = atlas
-    n = masks.shape[0]
-    mode_color = MODES[s.mode]
+    """Convierte un frame BGR completo (usa la preparacion cacheada)."""
+    p = prepare(s)
+    return render_small(make_small(frame_bgr, cols, rows), p)
 
-    small = cv2.resize(frame_bgr, (cols, rows), interpolation=cv2.INTER_AREA)
-    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-    gray = np.clip((gray - 0.5) * s.contrast + 0.5, 0.0, 1.0)
-    if s.invert:
-        gray = 1.0 - gray
 
-    density = (1.0 - gray) if s.bg_white else gray
-    idx = np.clip((density * (n - 1)).round().astype(np.int32), 0, n - 1)
-    if s.threshold > 0:
-        idx = np.where(density < s.threshold / 100.0, 0, idx)
+def to_i420(bgr):
+    """BGR -> YUV420 planar para mandar directo a ffmpeg."""
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
 
-    if mode_color is None:
-        fg = small.astype(np.float32)[:, :, ::-1]
-        if s.color_boost != 1.0:
-            hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
-            hsv[..., 1] = np.clip(hsv[..., 1] * s.color_boost, 0, 255)
-            hsv[..., 2] = np.clip(hsv[..., 2] * (1.0 + (s.color_boost - 1.0) * 0.4), 0, 255)
-            fg = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32)
-        if not s.bg_white:
-            peak = fg.max(axis=2, keepdims=True)
-            fg = np.where(peak > 1, fg * (255.0 / np.maximum(peak, 1)), fg)
-            fg = fg * (0.35 + 0.65 * gray[..., None])
-    else:
-        base = np.array(mode_color, dtype=np.float32)
-        if s.bg_white:
-            base = base * 0.55
-        fg = np.broadcast_to(base, (rows, cols, 3)).copy()
-        if not s.bg_white:
-            fg = fg * (0.30 + 0.70 * gray[..., None])
 
-    bg = np.full(3, 255.0 if s.bg_white else 0.0, dtype=np.float32)
-    glyph = masks[idx][..., None]
-    cell = bg + (fg[:, :, None, None, :] - bg) * glyph
-    out = cell.transpose(0, 2, 1, 3, 4).reshape(rows * ch, cols * cw, 3)
-    return out.clip(0, 255).astype(np.uint8)[:, :, ::-1]
-
+# --------------------------------------------------------------------------
+# Video: lectura rapida de un frame (vista previa)
+# --------------------------------------------------------------------------
 
 def preview_frame(video_path, s: Settings, at_fraction=0.3):
-    """Renderiza UN frame del video (para la vista previa). Devuelve BGR."""
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise RuntimeError("No se pudo abrir el video.")
@@ -182,13 +361,79 @@ def preview_frame(video_path, s: Settings, at_fraction=0.3):
     if not ok:
         raise RuntimeError("No se pudo leer un frame del video.")
     h, w = frame.shape[:2]
-    atlas = build_atlas(chars_of(s), s.font_size, s.font_path, s.gap_h, s.gap_v)
-    cols, rows = grid_size(w, h, s.cols, atlas[1], atlas[2])
-    return render_frame(frame, cols, rows, atlas, s)
+    p = prepare(s)
+    cols, rows = grid_size(w, h, s.cols, p.cw, p.ch)
+    return render_small(make_small(frame, cols, rows), p)
 
 
-def convert_video(input_path, output_path, s: Settings, progress=None, cancel=None):
-    """Convierte el video completo. `progress(p)` recibe 0..1; `cancel()` -> bool."""
+# --------------------------------------------------------------------------
+# Encoders (CPU y GPU)
+# --------------------------------------------------------------------------
+
+_HW_CANDIDATES = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"]
+_hw_cache = {"done": False, "found": None}
+_hw_lock = threading.Lock()
+
+
+def _no_window():
+    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def _hw_args(name, quality):
+    q = {"rapido": 30, "equilibrado": 24, "calidad": 19}[quality]
+    if name == "h264_nvenc":
+        return ["-c:v", name, "-preset", "p3" if quality == "rapido" else "p5",
+                "-rc", "vbr", "-cq", str(q), "-b:v", "0"]
+    if name == "h264_qsv":
+        return ["-c:v", name, "-preset", "veryfast", "-global_quality", str(q)]
+    if name == "h264_amf":
+        return ["-c:v", name, "-quality", "speed" if quality == "rapido" else "balanced",
+                "-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q + 2)]
+    if name == "h264_videotoolbox":
+        return ["-c:v", name, "-b:v", {"rapido": "6M", "equilibrado": "10M", "calidad": "16M"}[quality]]
+    raise ValueError(name)
+
+
+def detect_gpu_encoder():
+    """Devuelve el nombre del primer encoder de GPU que REALMENTE funcione, o None."""
+    with _hw_lock:
+        if _hw_cache["done"]:
+            return _hw_cache["found"]
+        found = None
+        try:
+            listing = subprocess.run([FFMPEG, "-hide_banner", "-encoders"], capture_output=True,
+                                     text=True, timeout=20, creationflags=_no_window()).stdout
+        except Exception:
+            listing = ""
+        for name in _HW_CANDIDATES:
+            if name not in listing:
+                continue
+            try:
+                r = subprocess.run(
+                    [FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=0.3",
+                     *_hw_args(name, "rapido"), "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                    capture_output=True, timeout=25, creationflags=_no_window())
+                if r.returncode == 0:
+                    found = name
+                    break
+            except Exception:
+                continue
+        _hw_cache.update(done=True, found=found)
+        return found
+
+
+def _encoder_args(s: Settings, use_hw):
+    if use_hw:
+        return _hw_args(use_hw, s.quality) + ["-pix_fmt", "yuv420p"]
+    preset, crf = QUALITY[s.quality]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"]
+
+
+# --------------------------------------------------------------------------
+# Conversion completa
+# --------------------------------------------------------------------------
+
+def _run_conversion(input_path, output_path, s, hw, progress, cancel):
     cap = cv2.VideoCapture(input_path)
     if not cap.isOpened():
         raise RuntimeError("No se pudo abrir el video. Prueba con mp4, mov, avi o mkv.")
@@ -204,57 +449,81 @@ def convert_video(input_path, output_path, s: Settings, progress=None, cancel=No
     step = max(1.0, src_fps / out_fps) if out_fps < src_fps else 1.0
     out_fps = src_fps / step
 
-    atlas = build_atlas(chars_of(s), s.font_size, s.font_path, s.gap_h, s.gap_v)
-    _, cw, ch = atlas
-    cols, rows = grid_size(w, h, s.cols, cw, ch)
-    out_w, out_h = cols * cw, rows * ch
+    p = prepare(s)
+    cols, rows = grid_size(w, h, s.cols, p.cw, p.ch)
+    out_w, out_h = cols * p.cw, rows * p.ch
 
     max_frames = int(s.max_seconds * src_fps) if s.max_seconds and s.max_seconds > 0 else 0
     if max_frames and total:
         total = min(total, max_frames)
 
-    cmd = [
-        FFMPEG, "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "bgr24",
-        "-s", f"{out_w}x{out_h}", "-r", f"{out_fps:.4f}", "-i", "-",
-    ]
+    cmd = [FFMPEG, "-y", "-loglevel", "error",
+           "-f", "rawvideo", "-pix_fmt", "yuv420p", "-color_range", "tv",
+           "-s", f"{out_w}x{out_h}", "-r", f"{out_fps:.4f}", "-i", "-"]
     if s.keep_audio:
         cmd += ["-i", input_path]
         if s.max_seconds and s.max_seconds > 0:
             cmd += ["-t", f"{s.max_seconds}"]
         cmd += ["-map", "0:v:0", "-map", "1:a:0?", "-c:a", "aac", "-b:a", "160k"]
-    cmd += [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        "-shortest", output_path,
-    ]
+    cmd += _encoder_args(s, hw)
+    cmd += ["-colorspace", "smpte170m", "-color_primaries", "smpte170m",
+            "-color_trc", "smpte170m", "-color_range", "tv",
+            "-movflags", "+faststart", "-shortest", output_path]
 
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
-                            creationflags=flags)
+                            creationflags=_no_window())
+
+    workers = s.workers if s.workers > 0 else max(1, min(8, (os.cpu_count() or 2)))
+    pool = ThreadPoolExecutor(max_workers=workers)
+    pending = collections.deque()
+    window = workers * 2 + 2
+
+    def render_job(small):
+        return to_i420(render_small(small, p)).tobytes()
+
+    def write_one():
+        data = pending.popleft().result()
+        proc.stdin.write(data)
 
     read_i, written, next_take = 0, 0, 0.0
+    prev_small, prev_future = None, None
     cancelled = False
     try:
         while True:
             if cancel and cancel():
                 cancelled = True
                 break
-            ok, frame = cap.read()
-            if not ok or (max_frames and read_i >= max_frames):
+            if max_frames and read_i >= max_frames:
                 break
             if read_i >= next_take:
-                img = render_frame(frame, cols, rows, atlas, s)
-                proc.stdin.write(img.tobytes())
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                small = make_small(frame, cols, rows)
+                if prev_small is not None and np.array_equal(small, prev_small):
+                    fut = prev_future                      # frame identico: reutiliza
+                else:
+                    fut = pool.submit(render_job, small)
+                    prev_small, prev_future = small, fut
+                pending.append(fut)
                 written += 1
                 next_take += step
+                while len(pending) >= window:
+                    write_one()
                 if progress and total:
                     progress(min(read_i / total, 0.99))
+            else:
+                if not cap.grab():                         # frame descartado: no se decodifica
+                    break
             read_i += 1
+        if not cancelled:
+            while pending:
+                write_one()
     except BrokenPipeError:
         pass
     finally:
         cap.release()
+        pool.shutdown(wait=False, cancel_futures=True)
         try:
             proc.stdin.close()
         except Exception:
@@ -275,6 +544,27 @@ def convert_video(input_path, output_path, s: Settings, progress=None, cancel=No
     if progress:
         progress(1.0)
     return output_path
+
+
+def convert_video(input_path, output_path, s: Settings, progress=None, cancel=None):
+    """Convierte el video completo. `progress(p)` recibe 0..1; `cancel()` -> bool.
+
+    Devuelve (ruta, encoder_usado). Si el encoder por GPU falla, reintenta con CPU.
+    """
+    hw = detect_gpu_encoder() if s.use_gpu else None
+    if hw:
+        try:
+            _run_conversion(input_path, output_path, s, hw, progress, cancel)
+            return output_path, hw
+        except Cancelled:
+            raise
+        except Exception:
+            try:
+                os.remove(output_path)
+            except OSError:
+                pass
+    _run_conversion(input_path, output_path, s, None, progress, cancel)
+    return output_path, "libx264"
 
 
 def default_output_path(input_path):
