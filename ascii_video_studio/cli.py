@@ -29,8 +29,9 @@ def main(argv=None):
     ap.add_argument("--ancho", type=int, default=1920, help="lado largo del video en px (0 = usar --fuente)")
     ap.add_argument("--fuente", type=int, default=12, help="tamano de letra (si --ancho es 0)")
     ap.add_argument("--brillo", type=float, default=1.8, help="brillo del texto")
-    ap.add_argument("--relleno", type=float, default=0.45, help="0-1: relleno de color detras de cada letra (0 = ASCII puro)")
+    ap.add_argument("--relleno", type=float, default=0.22, help="0-1: relleno de color detras de cada letra (0 = ASCII puro)")
     ap.add_argument("--grosor", type=float, default=0.7, help="0-1: grosor de las letras")
+    ap.add_argument("--relleno-detalle", action="store_true", help="el relleno deja ver el video detras")
     ap.add_argument("--sin-suavizado", action="store_true", help="color por bloques, sin suavizar")
     ap.add_argument("--fps", type=float, default=0)
     ap.add_argument("--segundos", type=float, default=0)
@@ -45,7 +46,7 @@ def main(argv=None):
                  contrast=a.contraste, invert=a.invertir, color_mode=MODOS[a.modo],
                  color1=a.color1, color2=a.color2, palette=a.paleta, color_boost=a.intensidad,
                  bg_color=bg, font_size=a.fuente, out_width=a.ancho, brightness=a.brillo,
-                 fill=a.relleno, weight=a.grosor, smooth_color=not a.sin_suavizado, max_seconds=a.segundos, fps=a.fps,
+                 fill=a.relleno, fill_detail=a.relleno_detalle, weight=a.grosor, smooth_color=not a.sin_suavizado, max_seconds=a.segundos, fps=a.fps,
                  keep_audio=not a.sin_audio, quality=a.calidad, use_gpu=not a.sin_gpu)
     s = Settings.from_dict(s.__dict__)
     out = a.salida or default_output_path(a.entrada)
