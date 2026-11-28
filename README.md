@@ -18,22 +18,20 @@ Aplicación de escritorio para Windows con vista previa en vivo, lista para comp
 
 ## Calidad de imagen
 
-El ASCII se ve más oscuro que el video porque cada letra solo cubre entre el 3 % y el 25 % de su celda. Para compensarlo hay varios controles (los valores por defecto ya vienen ajustados):
+Por defecto el resultado es **solo letras sobre un fondo limpio**: no queda ninguna imagen del video detrás ni manchas borrosas.
 
-- **Relleno de color detrás de las letras** (22 % por defecto): un fondo suave del color de cada celda. Más relleno = colores más vivos y fieles; en 0 % es ASCII puro. Si activas *Dejar ver el video detrás*, el relleno usa una versión fina de la imagen real (más detalle, pero el video se nota detrás de las letras).
-- **Brillo del texto**, **intensidad del color** y **grosor de las letras**.
+- **Brillo del texto**, **intensidad del color** y **grosor de las letras** mantienen los colores vivos sin rellenar nada detrás.
+- **Color de fondo de cada celda** (0 % por defecto): si lo subes, aparecen cuadros planos y nítidos del color de cada zona detrás de cada letra. Sirve para que el color se vea más fiel de lejos, a costa de un aspecto menos "puro".
 - **Tamaño del video** (720p, 1080p, 1440p, 4K) y **columnas** (detalle): para un sujeto pequeño sobre fondo negro, sube las columnas.
 - **Suavizar el color entre letras**: evita el aspecto de bloques.
-- Los colores saturados (por ejemplo un rojo puro) ya no se tratan como "oscuros" al elegir la letra.
-
-En una prueba con un cuadro real de una flor roja, el brillo visto de lejos pasó del 8 % al 45 % del original con los valores por defecto (73 % con el relleno de imagen).
+- Los colores saturados (por ejemplo un rojo puro) ya no se tratan como "oscuros" al elegir la letra, y los tonos medios reciben letras más densas.
 
 ## Rapidez
 
 - Render en paralelo (usa todos los núcleos), los cuadros idénticos se reutilizan y el video se manda al codificador ya en YUV420.
 - **Usa la tarjeta de video** (NVIDIA NVENC, Intel QuickSync, AMD AMF o VideoToolbox) si tu PC la tiene; si falla, sigue solo con el procesador.
 - Tres perfiles: *Rápido*, *Equilibrado* y *Calidad*. Reducir los FPS de salida o el tamaño del video también acelera.
-- Con los mismos ajustes que la v1 (1280×720, sin relleno), un video de 1080p y 8 s tardó 5,3 s en vez de 12,6 s (un solo núcleo). Los valores por defecto actuales priorizan la calidad (1920×1080) y tardan más: unos 15 s en la misma prueba con un solo núcleo.
+- Con los mismos ajustes que la v1 (1280×720, sin relleno), un video de 1080p y 8 s tardó 5,3 s en vez de 12,6 s (un solo núcleo). Los valores por defecto actuales priorizan la calidad (1920×1080, solo letras) y tardan más: unos 15 s en la misma prueba con un solo núcleo.
 
 ## Usar el .exe (sin instalar Python)
 
