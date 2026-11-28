@@ -115,8 +115,7 @@ class Settings:
     color_boost: float = 1.3       # intensidad del color (solo modo Original)
     brightness: float = 1.8        # brillo del texto (compensa que las letras no rellenan la celda)
     smooth_color: bool = True      # suaviza el color entre celdas (menos "pixelado")
-    fill_detail: bool = False      # relleno con detalle de la imagen (deja ver el video detras)
-    fill: float = 0.22             # relleno de color detras de cada letra (0 = ASCII puro)
+    fill: float = 0.0              # color de fondo de cada celda, plano y nitido (0 = solo letras)
     bg_color: str = "#000000"
     # --- apariencia ---
     font_size: int = 12
@@ -361,16 +360,9 @@ def _cell_colors(small, level, p: Prepared):
     return f.clip(0, 255).astype(np.uint8)
 
 
-DETAIL = 3     # el relleno de color usa una imagen con 3x mas detalle que la cuadricula
-
-
 def make_inputs(frame_bgr, cols, rows, p: Prepared):
-    """(small, detail): `small` decide letras y color; `detail` afina el relleno."""
-    small = make_small(frame_bgr, cols, rows)
-    detail = None
-    if p.s.fill > 0.001 and p.s.fill_detail and p.s.color_mode == "Original":
-        detail = make_small(frame_bgr, cols * DETAIL, rows * DETAIL)
-    return small, detail
+    """(small, None): se mantiene la firma por compatibilidad."""
+    return make_small(frame_bgr, cols, rows), None
 
 
 def render_small(small, p: Prepared, detail=None):
@@ -394,18 +386,8 @@ def render_small(small, p: Prepared, detail=None):
     inv3 = cv2.bitwise_not(a3)
     fill = p.s.fill
     if fill > 0.001:
-        # fondo de cada celda = mezcla del color de fondo y el color de la imagen
-        if detail is not None:
-            d = detail
-            if p.s.color_boost != 1.0:
-                hsv = cv2.cvtColor(d, cv2.COLOR_BGR2HSV).astype(np.float32)
-                hsv[..., 1] = np.clip(hsv[..., 1] * p.s.color_boost, 0, 255)
-                d = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
-            d = _scale_keep_hue(d.astype(np.float32), p.s.brightness if not p.bg_light else 1.0)
-            base = cv2.resize(d.clip(0, 255).astype(np.uint8), (cols * cw, rows * ch),
-                              interpolation=cv2.INTER_LINEAR)
-        else:
-            base = fg_up
+        # fondo de cada celda: color plano (sin interpolar), mezclado con el color de fondo
+        base = cv2.resize(fg, (cols * cw, rows * ch), interpolation=cv2.INTER_NEAREST)
         cellbg = cv2.convertScaleAbs(base, alpha=fill)
         if not p.bg_black:
             cellbg = cv2.add(cellbg, p.bgmix)
