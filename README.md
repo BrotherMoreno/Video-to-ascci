@@ -20,20 +20,20 @@ Aplicación de escritorio para Windows con vista previa en vivo, lista para comp
 
 El ASCII se ve más oscuro que el video porque cada letra solo cubre entre el 3 % y el 25 % de su celda. Para compensarlo hay varios controles (los valores por defecto ya vienen ajustados):
 
-- **Relleno de color detrás de las letras** (45 % por defecto): usa una versión fina de la imagen real como fondo. Más relleno = colores más vivos y fieles; en 0 % es ASCII puro.
+- **Relleno de color detrás de las letras** (22 % por defecto): un fondo suave del color de cada celda. Más relleno = colores más vivos y fieles; en 0 % es ASCII puro. Si activas *Dejar ver el video detrás*, el relleno usa una versión fina de la imagen real (más detalle, pero el video se nota detrás de las letras).
 - **Brillo del texto**, **intensidad del color** y **grosor de las letras**.
 - **Tamaño del video** (720p, 1080p, 1440p, 4K) y **columnas** (detalle): para un sujeto pequeño sobre fondo negro, sube las columnas.
 - **Suavizar el color entre letras**: evita el aspecto de bloques.
 - Los colores saturados (por ejemplo un rojo puro) ya no se tratan como "oscuros" al elegir la letra.
 
-En una prueba con un cuadro real de una flor roja, el brillo visto de lejos pasó del 8 % al 70 % del original.
+En una prueba con un cuadro real de una flor roja, el brillo visto de lejos pasó del 8 % al 45 % del original con los valores por defecto (73 % con el relleno de imagen).
 
 ## Rapidez
 
 - Render en paralelo (usa todos los núcleos), los cuadros idénticos se reutilizan y el video se manda al codificador ya en YUV420.
 - **Usa la tarjeta de video** (NVIDIA NVENC, Intel QuickSync, AMD AMF o VideoToolbox) si tu PC la tiene; si falla, sigue solo con el procesador.
 - Tres perfiles: *Rápido*, *Equilibrado* y *Calidad*. Reducir los FPS de salida o el tamaño del video también acelera.
-- Con los mismos ajustes que la v1 (1280×720, sin relleno), un video de 1080p y 8 s tardó 5,3 s en vez de 12,6 s (un solo núcleo). Los valores por defecto actuales priorizan la calidad (1920×1080 con relleno fino) y tardan más: unos 15 s en la misma prueba con un solo núcleo.
+- Con los mismos ajustes que la v1 (1280×720, sin relleno), un video de 1080p y 8 s tardó 5,3 s en vez de 12,6 s (un solo núcleo). Los valores por defecto actuales priorizan la calidad (1920×1080) y tardan más: unos 15 s en la misma prueba con un solo núcleo.
 
 ## Usar el .exe (sin instalar Python)
 
