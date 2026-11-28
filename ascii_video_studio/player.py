@@ -5,7 +5,7 @@ import time
 
 import cv2
 
-from .engine import Settings, grid_size, make_small, prepare, render_small
+from .engine import Settings, fit_settings, grid_size, make_inputs, prepare, render_small
 
 
 class Player:
@@ -17,7 +17,7 @@ class Player:
         self.paused = False
         self.seek_req = None
         self.dirty = False
-        self.view_w = 1000            # ancho maximo de la imagen enviada al navegador
+        self.view_w = 1600            # ancho maximo de la imagen enviada al navegador
         # estado publicado
         self.frame_id = 0
         self.jpeg = None
@@ -36,12 +36,16 @@ class Player:
         self.error = None
         self.pos = self.total = 0
         self.jpeg = None
-        threading.Thread(target=self._run, args=(path, gen), daemon=True).start()
+        self._thread = threading.Thread(target=self._run, args=(path, gen), daemon=True)
+        self._thread.start()
 
     def stop(self):
         self._gen += 1
         with self._cond:
             self._cond.notify_all()
+        th = getattr(self, "_thread", None)
+        if th is not None and th.is_alive():
+            th.join(timeout=2.0)
 
     def set_settings(self, s: Settings):
         self.settings = s
@@ -54,18 +58,17 @@ class Player:
             return self.frame_id, self.jpeg
 
     # ---- hilo ----
-    def _publish(self, small, w, h, pos, total):
-        s = self.settings
+    def _publish(self, frame, w, h, pos, total):
+        s = fit_settings(self.settings, w, h)
         p = prepare(s)
-        cols, rows = grid_size(w, h, s.cols, p.cw, p.ch)
-        if small.shape[1] != cols or small.shape[0] != rows:
-            return False
-        img = render_small(small, p)
+        cols, rows = grid_size(w, h, p.cols, p.cw, p.ch)
+        small, detail = make_inputs(frame, cols, rows, p)
+        img = render_small(small, p, detail)
         ih, iw = img.shape[:2]
         if iw > self.view_w:
             sc = self.view_w / iw
             img = cv2.resize(img, (self.view_w, max(1, int(ih * sc))), interpolation=cv2.INTER_AREA)
-        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 82])
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])
         if not ok:
             return False
         with self._cond:
@@ -92,14 +95,8 @@ class Player:
         pos, frame, first = 0, None, True
         next_t = time.perf_counter()
 
-        def grid_for(s):
-            p = prepare(s)
-            return grid_size(w, h, s.cols, p.cw, p.ch)
-
         def publish_frame():
-            s = self.settings
-            cols, rows = grid_for(s)
-            return self._publish(make_small(frame, cols, rows), w, h, pos, total)
+            return self._publish(frame, w, h, pos, total)
 
         try:
             while gen == self._gen:

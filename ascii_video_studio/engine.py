@@ -101,7 +101,7 @@ def hex_to_rgb(h, default=(0, 0, 0)):
 @dataclass(frozen=True)
 class Settings:
     # --- conversion ---
-    cols: int = 140
+    cols: int = 200
     charset: str = "Clasico"
     chars: str = ""            # si tiene 2+ caracteres, reemplaza al conjunto elegido
     threshold: int = 0         # 0-100: por debajo de este brillo se deja vacio
@@ -113,10 +113,15 @@ class Settings:
     color2: str = "#ff4fd8"
     palette: str = "Fuego"
     color_boost: float = 1.3       # intensidad del color (solo modo Original)
+    brightness: float = 1.8        # brillo del texto (compensa que las letras no rellenan la celda)
+    smooth_color: bool = True      # suaviza el color entre celdas (menos "pixelado")
+    fill: float = 0.45             # relleno de color detras de cada letra (0 = ASCII puro)
     bg_color: str = "#000000"
     # --- apariencia ---
     font_size: int = 12
     font_path: str = ""
+    weight: float = 0.7        # 0 = letras finas, 1 = letras gruesas
+    out_width: int = 1920      # lado largo del video en px (0 = segun tamano de letra)
     gap_h: int = 0
     gap_v: int = 0
     # --- salida ---
@@ -151,10 +156,14 @@ class Settings:
         s = replace(base, **out)
         return replace(
             s,
-            cols=min(max(s.cols, 20), 500),
+            cols=min(max(s.cols, 20), 600),
             threshold=min(max(s.threshold, 0), 100),
             contrast=min(max(s.contrast, 0.3), 3.0),
             color_boost=min(max(s.color_boost, 0.3), 3.0),
+            brightness=min(max(s.brightness, 0.5), 4.0),
+            weight=min(max(s.weight, 0.0), 1.0),
+            fill=min(max(s.fill, 0.0), 1.0),
+            out_width=0 if s.out_width <= 0 else min(max(s.out_width, 480), 3840),
             font_size=min(max(s.font_size, 5), 40),
             gap_h=min(max(s.gap_h, 0), 16),
             gap_v=min(max(s.gap_v, 0), 16),
@@ -165,6 +174,15 @@ class Settings:
             palette=s.palette if s.palette in PALETTES else "Fuego",
             quality=s.quality if s.quality in QUALITY else "equilibrado",
         )
+
+
+def fit_settings(s, w, h):
+    """En videos verticales, `cols` y `out_width` se refieren al lado largo (alto)."""
+    if h > w and w > 0:
+        r = w / h
+        return replace(s, cols=max(20, int(round(s.cols * r))),
+                       out_width=int(round(s.out_width * r)) if s.out_width > 0 else 0)
+    return s
 
 
 def chars_of(s):
@@ -197,8 +215,26 @@ def load_font(size, font_path=""):
     return ImageFont.load_default()
 
 
+def font_size_for_width(cols, out_width, font_path="", gap_h=0):
+    """Tamano de letra para que cols columnas ocupen ~out_width pixeles."""
+    best, best_err = 12, 1e9
+    for fs in range(5, 61):
+        gw = int(round(load_font(fs, font_path).getlength("M"))) + int(gap_h)
+        gw += gw % 2
+        err = abs(gw * cols - out_width)
+        if err < best_err:
+            best, best_err = fs, err
+    return best
+
+
+def effective_font_size(s):
+    if s.out_width > 0:
+        return font_size_for_width(s.cols, s.out_width, s.font_path, s.gap_h)
+    return s.font_size
+
+
 @lru_cache(maxsize=8)
-def build_atlas(chars, font_size, font_path="", gap_h=0, gap_v=0):
+def build_atlas(chars, font_size, font_path="", gap_h=0, gap_v=0, weight=0.5):
     """Dibuja cada caracter una sola vez. Devuelve (mascaras uint8, ancho, alto)."""
     font = load_font(font_size, font_path)
     ascent, descent = font.getmetrics()
@@ -214,6 +250,10 @@ def build_atlas(chars, font_size, font_path="", gap_h=0, gap_v=0):
         img = Image.new("L", (cw, ch), 0)
         ImageDraw.Draw(img).text((gap_h // 2, gap_v // 2), c, fill=255, font=font)
         masks[i] = np.asarray(img, dtype=np.uint8)
+    gamma = 1.0 - 0.6 * float(weight)          # <1 engrosa los bordes suavizados
+    if abs(gamma - 1.0) > 1e-3:
+        lut = (255.0 * (np.arange(256) / 255.0) ** gamma).round().astype(np.uint8)
+        masks = lut[masks]
     return masks, cw, ch
 
 
@@ -242,14 +282,18 @@ class Prepared:
     def __init__(self, s: Settings):
         self.s = s
         self.chars = chars_of(s)
-        self.atlas = build_atlas(self.chars, s.font_size, s.font_path, s.gap_h, s.gap_v)
+        self.font_size = effective_font_size(s)
+        self.atlas = build_atlas(self.chars, self.font_size, s.font_path, s.gap_h, s.gap_v, s.weight)
         self.masks, self.cw, self.ch = self.atlas
+        self.cols = max(8, int(round(s.out_width / self.cw))) if s.out_width > 0 else s.cols
         n = len(self.chars)
 
         bg = hex_to_rgb(s.bg_color)
         self.bg_bgr = (bg[2], bg[1], bg[0])
         self.bg_light = (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) > 140
         self.bg_black = (sum(bg) == 0)
+        k = 1.0 - s.fill
+        self.bgmix = (round(self.bg_bgr[0] * k), round(self.bg_bgr[1] * k), round(self.bg_bgr[2] * k), 0)
 
         x = np.arange(256, dtype=np.float32) / 255.0
         g = np.clip((x - 0.5) * s.contrast + 0.5, 0.0, 1.0)
@@ -284,60 +328,97 @@ def make_small(frame_bgr, cols, rows):
     return cv2.resize(frame_bgr, (cols, rows), interpolation=cv2.INTER_AREA)
 
 
-def _cell_colors(small, gray_final, p: Prepared):
-    """Color BGR (uint8) de cada celda, segun el modo de color."""
+def _scale_keep_hue(f, gain):
+    """Multiplica por `gain` y, si algun canal pasa de 255, reduce todo junto (conserva el tono)."""
+    f = f * gain
+    peak = f.max(axis=2, keepdims=True)
+    return f * np.minimum(1.0, 255.0 / np.maximum(peak, 1.0))
+
+
+def _cell_colors(small, level, p: Prepared):
+    """Color BGR (uint8) de cada celda, segun el modo de color. `level` = brillo 0..255."""
     s = p.s
-    g01 = gray_final.astype(np.float32) / 255.0
+    g01 = level.astype(np.float32) / 255.0
     if s.color_mode in ("Degradado", "Paleta"):
-        return p.palette_lut[gray_final]
+        if not p.bg_light:                       # evita que las zonas oscuras queden invisibles
+            level = (level.astype(np.float32) * 0.8 + 51).astype(np.uint8)
+        return p.palette_lut[level]
     if s.color_mode == "Un color":
         base = p.solid_bgr
         if p.bg_light:
-            fg = np.broadcast_to(base * 0.85, small.shape).copy()
+            fg = np.broadcast_to(base, small.shape).copy()
         else:
-            fg = base[None, None, :] * (0.30 + 0.70 * g01[..., None])
+            fg = base[None, None, :] * (0.7 + 0.3 * g01[..., None])
         return fg.clip(0, 255).astype(np.uint8)
-    # Original
+    # Original: colores reales, mas saturados y con brillo compensado
     fg = small
     if s.color_boost != 1.0:
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
         hsv[..., 1] = np.clip(hsv[..., 1] * s.color_boost, 0, 255)
-        hsv[..., 2] = np.clip(hsv[..., 2] * (1.0 + (s.color_boost - 1.0) * 0.4), 0, 255)
         fg = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
-    if not p.bg_light:
-        f = fg.astype(np.float32)
-        peak = f.max(axis=2, keepdims=True)
-        f = np.where(peak > 1, f * (255.0 / np.maximum(peak, 1)), f)
-        f = f * (0.35 + 0.65 * g01[..., None])
-        return f.clip(0, 255).astype(np.uint8)
-    return fg
+    f = _scale_keep_hue(fg.astype(np.float32), s.brightness if not p.bg_light else 1.0)
+    return f.clip(0, 255).astype(np.uint8)
 
 
-def render_small(small, p: Prepared):
+DETAIL = 3     # el relleno de color usa una imagen con 3x mas detalle que la cuadricula
+
+
+def make_inputs(frame_bgr, cols, rows, p: Prepared):
+    """(small, detail): `small` decide letras y color; `detail` afina el relleno."""
+    small = make_small(frame_bgr, cols, rows)
+    detail = None
+    if p.s.fill > 0.001 and p.s.color_mode == "Original":
+        detail = make_small(frame_bgr, cols * DETAIL, rows * DETAIL)
+    return small, detail
+
+
+def render_small(small, p: Prepared, detail=None):
     """Imagen BGR final a partir del frame ya reducido a cols x rows."""
     rows, cols = small.shape[:2]
     cw, ch = p.cw, p.ch
 
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    vmax = np.max(small, axis=2)                            # un rojo puro no debe verse "oscuro"
+    gray = cv2.max(gray, (vmax.astype(np.uint16) * 217 >> 8).astype(np.uint8))
     idx = p.lut_idx[gray]                                   # (R, C) indices de caracter
     glyph = np.take(p.masks, idx, axis=0)                   # (R, C, ch, cw) uint8
     alpha = np.ascontiguousarray(glyph.transpose(0, 2, 1, 3)).reshape(rows * ch, cols * cw)
 
     fg = _cell_colors(small, p.lut_gray[gray], p)
-    fg_up = cv2.resize(fg, (cols * cw, rows * ch), interpolation=cv2.INTER_NEAREST)
+    interp = cv2.INTER_LINEAR if p.s.smooth_color else cv2.INTER_NEAREST
+    fg_up = cv2.resize(fg, (cols * cw, rows * ch), interpolation=interp)
 
     a3 = cv2.merge((alpha, alpha, alpha))
     out = cv2.multiply(fg_up, a3, scale=1.0 / 255.0)
-    if not p.bg_black:
-        bgpart = cv2.multiply(cv2.bitwise_not(a3), p.bg_bgr + (0,), scale=1.0 / 255.0)
-        out = cv2.add(out, bgpart)
+    inv3 = cv2.bitwise_not(a3)
+    fill = p.s.fill
+    if fill > 0.001:
+        # fondo de cada celda = mezcla del color de fondo y el color de la imagen
+        if detail is not None:
+            d = detail
+            if p.s.color_boost != 1.0:
+                hsv = cv2.cvtColor(d, cv2.COLOR_BGR2HSV).astype(np.float32)
+                hsv[..., 1] = np.clip(hsv[..., 1] * p.s.color_boost, 0, 255)
+                d = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+            d = _scale_keep_hue(d.astype(np.float32), p.s.brightness if not p.bg_light else 1.0)
+            base = cv2.resize(d.clip(0, 255).astype(np.uint8), (cols * cw, rows * ch),
+                              interpolation=cv2.INTER_LINEAR)
+        else:
+            base = fg_up
+        cellbg = cv2.convertScaleAbs(base, alpha=fill)
+        if not p.bg_black:
+            cellbg = cv2.add(cellbg, p.bgmix)
+        out = cv2.add(out, cv2.multiply(cellbg, inv3, scale=1.0 / 255.0))
+    elif not p.bg_black:
+        out = cv2.add(out, cv2.multiply(inv3, p.bg_bgr + (0,), scale=1.0 / 255.0))
     return out
 
 
 def render_frame(frame_bgr, cols, rows, atlas, s: Settings):
     """Convierte un frame BGR completo (usa la preparacion cacheada)."""
     p = prepare(s)
-    return render_small(make_small(frame_bgr, cols, rows), p)
+    small, detail = make_inputs(frame_bgr, cols, rows, p)
+    return render_small(small, p, detail)
 
 
 def to_i420(bgr):
@@ -361,9 +442,11 @@ def preview_frame(video_path, s: Settings, at_fraction=0.3):
     if not ok:
         raise RuntimeError("No se pudo leer un frame del video.")
     h, w = frame.shape[:2]
+    s = fit_settings(s, w, h)
     p = prepare(s)
-    cols, rows = grid_size(w, h, s.cols, p.cw, p.ch)
-    return render_small(make_small(frame, cols, rows), p)
+    cols, rows = grid_size(w, h, p.cols, p.cw, p.ch)
+    small, detail = make_inputs(frame, cols, rows, p)
+    return render_small(small, p, detail)
 
 
 # --------------------------------------------------------------------------
@@ -449,8 +532,9 @@ def _run_conversion(input_path, output_path, s, hw, progress, cancel):
     step = max(1.0, src_fps / out_fps) if out_fps < src_fps else 1.0
     out_fps = src_fps / step
 
+    s = fit_settings(s, w, h)
     p = prepare(s)
-    cols, rows = grid_size(w, h, s.cols, p.cw, p.ch)
+    cols, rows = grid_size(w, h, p.cols, p.cw, p.ch)
     out_w, out_h = cols * p.cw, rows * p.ch
 
     max_frames = int(s.max_seconds * src_fps) if s.max_seconds and s.max_seconds > 0 else 0
@@ -478,8 +562,9 @@ def _run_conversion(input_path, output_path, s, hw, progress, cancel):
     pending = collections.deque()
     window = workers * 2 + 2
 
-    def render_job(small):
-        return to_i420(render_small(small, p)).tobytes()
+    def render_job(inputs):
+        small, detail = inputs
+        return to_i420(render_small(small, p, detail)).tobytes()
 
     def write_one():
         data = pending.popleft().result()
@@ -499,12 +584,13 @@ def _run_conversion(input_path, output_path, s, hw, progress, cancel):
                 ok, frame = cap.read()
                 if not ok:
                     break
-                small = make_small(frame, cols, rows)
-                if prev_small is not None and np.array_equal(small, prev_small):
+                small, detail = make_inputs(frame, cols, rows, p)
+                key = detail if detail is not None else small
+                if prev_small is not None and np.array_equal(key, prev_small):
                     fut = prev_future                      # frame identico: reutiliza
                 else:
-                    fut = pool.submit(render_job, small)
-                    prev_small, prev_future = small, fut
+                    fut = pool.submit(render_job, (small, detail))
+                    prev_small, prev_future = key, fut
                 pending.append(fut)
                 written += 1
                 next_take += step

@@ -14,4 +14,10 @@ if sys.stderr is None:
 
 if __name__ == "__main__":
     from ascii_video_studio.app import main
-    sys.exit(main())
+    code = main() or 0
+    try:                       # salida inmediata: evita cierres bruscos de hilos de video al terminar
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(code)
