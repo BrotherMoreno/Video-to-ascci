@@ -7,3 +7,9 @@ dist/
 venv/
 *_ascii.mp4
 .DS_Store
+node_modules/
+android/
+installer-out/
+out/
+release-files/
+package-lock.json

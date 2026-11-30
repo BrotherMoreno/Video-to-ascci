@@ -1,0 +1,177 @@
+name: Build ASVI (Windows portable + instalador + Android APK)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # necesario para publicar el Release
+
+jobs:
+  windows:
+    name: Windows (portable e instalador)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Leer version
+        id: ver
+        shell: bash
+        run: echo "v=$(python -c "import asvi; print(asvi.__version__)")" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar carpeta de la aplicacion (para el instalador)
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name ASVI --icon assets/icon.ico \
+            --collect-all imageio_ffmpeg --collect-all webview --collect-all pythonnet --collect-all clr_loader \
+            --add-data "asvi/ui;asvi/ui" --exclude-module tkinter run.py
+
+      - name: Compilar portable (un solo .exe)
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name ASVI-Portable --icon assets/icon.ico \
+            --collect-all imageio_ffmpeg --collect-all webview --collect-all pythonnet --collect-all clr_loader \
+            --add-data "asvi/ui;asvi/ui" --exclude-module tkinter run.py
+
+      - name: Prueba 1 - la aplicacion arranca (servidor + interfaz)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\dist\ASVI-Portable.exe -ArgumentList "--selftest","selftest.json" -Wait -PassThru
+          Get-Content selftest.json
+          if ($p.ExitCode -ne 0) { throw "La aplicacion no paso la autoprueba (codigo $($p.ExitCode))" }
+          $r = Get-Content selftest.json | ConvertFrom-Json
+          if ($r.webview_import -ne $true) { Write-Warning "pywebview no se pudo cargar en el .exe: la app abrira el navegador en vez de su propia ventana." }
+
+      - name: Prueba 2 - convierte un video y una imagen
+        shell: pwsh
+        run: |
+          python -c "import cv2, numpy as np; w=cv2.VideoWriter('test.mp4', cv2.VideoWriter_fourcc(*'mp4v'), 24, (320,180)); [w.write(np.full((180,320,3), (i*8 % 255, 120, 255 - i*8 % 255), np.uint8)) for i in range(48)]; w.release(); cv2.imwrite('test.png', np.random.randint(0,255,(120,160,3),np.uint8))"
+          Start-Process -FilePath .\dist\ASVI-Portable.exe -ArgumentList "test.mp4","out.mp4","--cols","60","--modo","paleta","--paleta","Neon","--sin-audio" -Wait -NoNewWindow
+          if (-not (Test-Path out.mp4) -or (Get-Item out.mp4).Length -lt 1000) { throw "El .exe no pudo generar el video de prueba" }
+          Start-Process -FilePath .\dist\ASVI-Portable.exe -ArgumentList "test.png","out.png","--cols","60" -Wait -NoNewWindow
+          if (-not (Test-Path out.png) -or (Get-Item out.png).Length -lt 500) { throw "El .exe no pudo generar la imagen de prueba" }
+          Write-Host "OK: video e imagen convertidos"
+
+      - name: Instalar Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Crear el instalador
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.v }}" installer\asvi.iss
+          Get-ChildItem installer-out
+
+      - name: Prueba 3 - el instalador instala, la app arranca y se desinstala
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer-out\ASVI-Setup-*.exe | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP "ASVI-test"
+          Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=`"$dir`"" -Wait
+          if (-not (Test-Path "$dir\ASVI.exe")) { throw "El instalador no copio ASVI.exe" }
+          $p = Start-Process -FilePath "$dir\ASVI.exe" -ArgumentList "--selftest","selftest2.json" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "La app instalada no paso la autoprueba" }
+          $un = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
+          Start-Process -FilePath $un.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          Write-Host "OK: instalacion, ejecucion y desinstalacion"
+
+      - name: Renombrar archivos finales
+        shell: bash
+        run: |
+          mkdir -p out
+          cp dist/ASVI-Portable.exe "out/ASVI-Portable-${{ steps.ver.outputs.v }}.exe"
+          cp installer-out/ASVI-Setup-*.exe out/
+
+      - name: Subir portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASVI-windows-portable
+          path: out/ASVI-Portable-*.exe
+
+      - name: Subir instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASVI-windows-installer
+          path: out/ASVI-Setup-*.exe
+
+  android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias de Capacitor
+        run: npm install --no-audit --no-fund
+
+      - name: Revisar el codigo JavaScript
+        run: npm run check
+
+      - name: Crear el proyecto Android
+        run: |
+          pip install pillow
+          npx cap add android
+          python android-tools/prepare_android.py
+          npx cap sync android
+
+      - name: Compilar el APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Renombrar el APK
+        run: |
+          VER=$(python -c "import json;print(json.load(open('package.json'))['version'])")
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk "out/ASVI-android-${VER}.apk"
+          ls -l out
+
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASVI-android-apk
+          path: out/ASVI-android-*.apk
+
+  release:
+    name: Publicar Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Publicar
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true

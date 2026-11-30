@@ -1,0 +1,8 @@
+"""ASVI: convierte videos e imagenes en arte ASCII con color."""
+__version__ = "3.0.0"
+__app_name__ = "ASVI"
+__author__ = "Brother Pablo Moreno"
+__github__ = "@BrotherMoreno"
+__github_url__ = "https://github.com/BrotherMoreno"
+__repo_url__ = "https://github.com/BrotherMoreno/Video-to-ascci"
+__license_name__ = "CC BY-NC-ND 4.0"

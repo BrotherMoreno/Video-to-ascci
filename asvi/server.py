@@ -18,14 +18,16 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 
-from . import __author__, __github__, __license_name__, __version__
-from .engine import (CHARSETS, COLOR_MODES, PALETTES, Cancelled, Settings,
-                     available_fonts, convert_video, detect_gpu_encoder)
+from . import (__author__, __github__, __github_url__, __license_name__, __repo_url__,
+               __version__)
+from .engine import (CHARSETS, COLOR_MODES, IMAGE_EXT, PALETTES, Cancelled, Settings,
+                     available_fonts, convert_image, convert_video, detect_gpu_encoder, is_image,
+                     load_image)
 from .player import Player
 
 UI_DIR = Path(__file__).parent / "ui"
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "ascii-video-studio-uploads"
-VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".gif"}
+VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg"} | IMAGE_EXT
 
 
 def open_path(path):
@@ -49,7 +51,7 @@ class Dialogs:
     def open_video(self):
         return None
 
-    def save_video(self, default_name, folder):
+    def save_video(self, default_name, folder, ext=".mp4"):
         return None
 
 
@@ -99,9 +101,27 @@ class AppState:
 
     # ------------------------------------------------------------ video
     def load_video(self, path, is_upload=False):
+        """Abre un video o una imagen."""
         path = str(path)
         if not os.path.isfile(path):
             raise ValueError("No se encontro el archivo.")
+        name = os.path.basename(path)
+        if is_upload:
+            name = re.sub(r"^[0-9a-f]{8}_", "", name)      # quita el prefijo interno
+        if is_image(path):
+            try:
+                img = load_image(path, self.settings.bg_color)
+            except RuntimeError as e:
+                raise ValueError(str(e))
+            h, w = img.shape[:2]
+            self.video = dict(path=path, name=name, kind="image", fps=0, total=1, w=w, h=h, duration=0)
+            self.video_is_upload = is_upload
+            self.out_path, self.error = None, None
+            self.progress = 0.0
+            self.message = "Imagen cargada. Ajusta las opciones viendo el resultado en vivo."
+            self.player.set_settings(self.settings)
+            self.player.load_image(img)
+            return
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
             raise ValueError("No se pudo abrir ese archivo como video.")
@@ -110,14 +130,12 @@ class AppState:
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         cap.release()
-        name = os.path.basename(path)
-        if is_upload:
-            name = re.sub(r"^[0-9a-f]{8}_", "", name)      # quita el prefijo interno
-        self.video = dict(path=path, name=name, fps=round(fps, 2),
+        self.video = dict(path=path, name=name, kind="video", fps=round(fps, 2),
                           total=total, w=w, h=h,
                           duration=round(total / fps, 1) if fps else 0)
         self.video_is_upload = is_upload
         self.out_path, self.error = None, None
+        self.progress = 0.0
         self.message = "Video cargado. Ajusta las opciones viendo el resultado en vivo."
         self.player.set_settings(self.settings)
         self.player.load(path)
@@ -126,15 +144,16 @@ class AppState:
     def _default_out(self):
         v = self.video
         stem = os.path.splitext(v["name"])[0]
+        ext = ".png" if v.get("kind") == "image" else ".mp4"
         if self.video_is_upload:
-            folder = Path.home() / "ASCII Video Studio"
+            folder = Path.home() / "ASVI"
         else:
             folder = Path(v["path"]).parent
         folder.mkdir(parents=True, exist_ok=True)
-        cand = folder / f"{stem}_ascii.mp4"
+        cand = folder / f"{stem}_ascii{ext}"
         n = 2
         while cand.exists():
-            cand = folder / f"{stem}_ascii_{n}.mp4"
+            cand = folder / f"{stem}_ascii_{n}{ext}"
             n += 1
         return str(cand)
 
@@ -143,16 +162,18 @@ class AppState:
             raise ValueError("Ya hay una conversion en curso.")
         if not self.video:
             raise ValueError("Primero abre un video.")
+        is_img = self.video.get("kind") == "image"
+        ext = ".png" if is_img else ".mp4"
         if self.dialogs.native:
-            default = f"{os.path.splitext(self.video['name'])[0]}_ascii.mp4"
+            default = f"{os.path.splitext(self.video['name'])[0]}_ascii{ext}"
             folder = "" if self.video_is_upload else str(Path(self.video["path"]).parent)
-            out = self.dialogs.save_video(default, folder)
+            out = self.dialogs.save_video(default, folder, ext)
             if not out:
                 return False
         else:
             out = self._default_out()
-        if not out.lower().endswith(".mp4"):
-            out += ".mp4"
+        if not out.lower().endswith(ext):
+            out += ext
         s, src = self.settings, self.video["path"]
         self.out_path, self.error, self.encoder = out, None, None
         self.converting, self.cancel_flag = True, False
@@ -161,6 +182,7 @@ class AppState:
         self._was_paused = self.player.paused
         self.player.paused = True
         total = self.video["total"] or 0
+        convert = convert_image if is_img else convert_video
         t0 = time.time()
 
         def prog(p):
@@ -173,10 +195,11 @@ class AppState:
 
         def work():
             try:
-                _, enc = convert_video(src, out, s, progress=prog, cancel=lambda: self.cancel_flag)
+                _, enc = convert(src, out, s, progress=prog, cancel=lambda: self.cancel_flag)
                 self.encoder = enc
                 self.progress, self.eta = 1.0, 0
-                self.message = f"Listo en {time.time() - t0:.1f} s ({'GPU: ' + enc if enc != 'libx264' else 'CPU'})."
+                what = "Imagen lista" if is_img else "Listo"
+                self.message = f"{what} en {time.time() - t0:.1f} s" + ("" if is_img else f" ({'GPU: ' + enc if enc != 'libx264' else 'CPU'})") + "."
             except Cancelled:
                 self.out_path = None
                 self.message = "Conversion cancelada."
@@ -195,7 +218,8 @@ class AppState:
     def status(self):
         p = self.player
         return dict(
-            version=__version__, author=__author__, github=__github__, license=__license_name__,
+            version=__version__, author=__author__, github=__github__, github_url=__github_url__,
+            repo_url=__repo_url__, license=__license_name__,
             native_dialogs=self.dialogs.native, gpu=self._gpu,
             video=self.video, playing=not p.paused, pos=p.pos, total=p.total or (self.video or {}).get("total", 0),
             grid=list(p.grid), res=list(p.res), frame_id=p.frame_id,
@@ -215,7 +239,7 @@ STATE = AppState()
 
 # ----------------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ASCIIVideoStudio"
+    server_version = "ASVI"
     protocol_version = "HTTP/1.0"
 
     def log_message(self, *a):
@@ -339,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upload":
             name = re.sub(r"[^\w.\- ]", "_", (q.get("name") or ["video.mp4"])[0])[:120] or "video.mp4"
             if os.path.splitext(name)[1].lower() not in VIDEO_EXT:
-                raise ValueError("Ese tipo de archivo no es un video compatible.")
+                raise ValueError("Ese tipo de archivo no es un video ni una imagen compatible.")
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0:
                 raise ValueError("Archivo vacio.")
@@ -363,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/open":
             p = str(data.get("path", ""))
             if os.path.splitext(p)[1].lower() not in VIDEO_EXT:
-                raise ValueError("Ese tipo de archivo no es un video compatible.")
+                raise ValueError("Ese tipo de archivo no es un video ni una imagen compatible.")
             S.load_video(p)
             return self._json({"ok": True})
         if path == "/api/dialog/open":

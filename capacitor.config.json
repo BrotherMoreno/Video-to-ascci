@@ -1,0 +1,8 @@
+{
+  "appId": "com.brothermoreno.asvi",
+  "appName": "ASVI",
+  "webDir": "web",
+  "android": {
+    "allowMixedContent": false
+  }
+}

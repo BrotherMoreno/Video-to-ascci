@@ -1,7 +1,7 @@
 """Punto de entrada del .exe (PyInstaller).
 
-  ASCIIVideoStudio.exe                       -> abre la aplicacion
-  ASCIIVideoStudio.exe video.mp4 salida.mp4  -> convierte por terminal
+  ASVI.exe                       -> abre la aplicacion
+  ASVI.exe video.mp4 salida.mp4  -> convierte por terminal
 """
 import os
 import sys
@@ -13,7 +13,7 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")
 
 if __name__ == "__main__":
-    from ascii_video_studio.app import main
+    from asvi.app import main
     code = main() or 0
     try:                       # salida inmediata: evita cierres bruscos de hilos de video al terminar
         sys.stdout.flush()

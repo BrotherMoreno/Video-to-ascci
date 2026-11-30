@@ -13,7 +13,8 @@ import webbrowser
 from . import __version__
 from .server import STATE, Dialogs, cleanup, start_server
 
-VIDEO_TYPES = ("Videos (*.mp4;*.mov;*.avi;*.mkv;*.webm;*.m4v;*.wmv;*.flv;*.gif)", "Todos los archivos (*.*)")
+VIDEO_TYPES = ("Videos e imagenes (*.mp4;*.mov;*.avi;*.mkv;*.webm;*.m4v;*.wmv;*.flv;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)",
+               "Todos los archivos (*.*)")
 
 
 def _first(res):
@@ -35,10 +36,10 @@ def _make_dialogs(webview, window):
         def open_video(self):
             return _first(window.create_file_dialog(OPEN, allow_multiple=False, file_types=VIDEO_TYPES))
 
-        def save_video(self, default_name, folder):
+        def save_video(self, default_name, folder, ext=".mp4"):
+            kind = "Imagen PNG (*.png)" if ext == ".png" else "Video MP4 (*.mp4)"
             return _first(window.create_file_dialog(
-                SAVE, directory=folder or "", save_filename=default_name,
-                file_types=("Video MP4 (*.mp4)",)))
+                SAVE, directory=folder or "", save_filename=default_name, file_types=(kind,)))
 
     return WebviewDialogs()
 
@@ -54,7 +55,7 @@ def run_gui():
         loaded = threading.Event()
         try:
             window = webview.create_window(
-                f"ASCII Video Studio {__version__}", url, width=1320, height=860,
+                f"ASVI {__version__}", url, width=1320, height=860,
                 min_size=(980, 640), background_color="#12141c")
             STATE.dialogs = _make_dialogs(webview, window)
             window.events.loaded += lambda: loaded.set()
@@ -68,7 +69,7 @@ def run_gui():
 
     # ---- alternativa: navegador predeterminado ----
     webbrowser.open(url)
-    print(f"ASCII Video Studio en {url}  (cierra la pestana o pulsa Ctrl+C para salir)")
+    print(f"ASVI en {url}  (cierra la pestana o pulsa Ctrl+C para salir)")
     try:
         while not STATE.quit_event.is_set():
             time.sleep(0.5)
@@ -86,7 +87,7 @@ def selftest(out_path):
     try:
         srv, url = start_server()
         html = urllib.request.urlopen(url, timeout=10).read().decode()
-        result["ui_served"] = "ASCII Video Studio" in html and STATE.token in html
+        result["ui_served"] = "ASVI" in html and STATE.token in html
         req = urllib.request.Request(url + "api/status", headers={"X-Token": STATE.token})
         status = json.loads(urllib.request.urlopen(req, timeout=10).read())
         result["status_ok"] = status.get("version") == __version__

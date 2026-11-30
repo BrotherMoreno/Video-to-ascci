@@ -5,7 +5,8 @@ import time
 
 import cv2
 
-from .engine import Settings, fit_settings, grid_size, make_inputs, prepare, render_small
+from .engine import (Settings, Stabilizer, analyze, fit_settings, grid_size, load_image,
+                     make_small, prepare, render_small)
 
 
 class Player:
@@ -26,6 +27,8 @@ class Player:
         self.grid = (0, 0)
         self.res = (0, 0)
         self.error = None
+        self._stab = None
+        self._stab_key = None
 
     # ---- control ----
     def load(self, path):
@@ -38,6 +41,32 @@ class Player:
         self.jpeg = None
         self._thread = threading.Thread(target=self._run, args=(path, gen), daemon=True)
         self._thread.start()
+
+    def load_image(self, img):
+        """Una imagen fija: se redibuja solo cuando cambian los ajustes."""
+        self._gen += 1
+        gen = self._gen
+        self.paused = True
+        self.seek_req = None
+        self.error = None
+        self.pos, self.total = 1, 1
+        self.jpeg = None
+        self._stab = None
+        self.dirty = True
+        self._thread = threading.Thread(target=self._run_image, args=(img, gen), daemon=True)
+        self._thread.start()
+
+    def _run_image(self, img, gen):
+        h, w = img.shape[:2]
+        try:
+            while gen == self._gen:
+                if self.dirty or self.jpeg is None:
+                    self.dirty = False
+                    self._stab = None
+                    self._publish(img, w, h, 1, 1)
+                time.sleep(0.05)
+        except Exception as e:  # noqa: BLE001
+            self.error = str(e)
 
     def stop(self):
         self._gen += 1
@@ -62,8 +91,12 @@ class Player:
         s = fit_settings(self.settings, w, h)
         p = prepare(s)
         cols, rows = grid_size(w, h, p.cols, p.cw, p.ch)
-        small, detail = make_inputs(frame, cols, rows, p)
-        img = render_small(small, p, detail)
+        small = make_small(frame, cols, rows)
+        gray, idx = analyze(small, p)
+        key = (s.stability, small.shape)
+        if self._stab is None or self._stab_key != key:
+            self._stab, self._stab_key = Stabilizer(s.stability), key
+        img = render_small(small, p, (gray, self._stab.apply(gray, idx)))
         ih, iw = img.shape[:2]
         if iw > self.view_w:
             sc = self.view_w / iw
@@ -104,6 +137,7 @@ class Player:
                     tgt = max(0, min(self.seek_req, max(total - 1, 0)))
                     self.seek_req = None
                     cap.set(cv2.CAP_PROP_POS_FRAMES, tgt)
+                    self._stab = None
                     ok, f = cap.read()
                     if ok:
                         frame, pos = f, tgt + 1
@@ -123,6 +157,7 @@ class Player:
                 ok, f = cap.read()
                 if not ok:                       # fin: vuelve al inicio
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    self._stab = None
                     pos = 0
                     next_t = time.perf_counter()
                     continue

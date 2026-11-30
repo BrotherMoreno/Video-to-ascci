@@ -4,14 +4,14 @@ import argparse
 import sys
 import time
 
-from .engine import (CHARSETS, PALETTES, QUALITY, Settings, convert_video,
-                     default_output_path)
+from .engine import (CHARSETS, PALETTES, QUALITY, Settings, convert_image, convert_video,
+                     default_output_path, is_image)
 
 MODOS = {"original": "Original", "color": "Un color", "degradado": "Degradado", "paleta": "Paleta"}
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="ASCIIVideoStudio",
+    ap = argparse.ArgumentParser(prog="ASVI",
                                  description="Convierte videos a video ASCII con color.")
     ap.add_argument("entrada")
     ap.add_argument("salida", nargs="?")
@@ -28,6 +28,10 @@ def main(argv=None):
     ap.add_argument("--fondo", default="#000000", help="color de fondo, ej. #000000 o 'blanco'")
     ap.add_argument("--ancho", type=int, default=1920, help="lado largo del video en px (0 = usar --fuente)")
     ap.add_argument("--fuente", type=int, default=12, help="tamano de letra (si --ancho es 0)")
+    ap.add_argument("--estabilidad", type=int, default=25, help="0-100: 0 = las letras cambian siempre; mas = mas calmadas")
+    ap.add_argument("--tonos", type=float, default=0.7, help="curva de tonos (menos = letras mas densas)")
+    ap.add_argument("--niveles", type=int, default=0, help="reduce los colores a N niveles (0 = todos)")
+    ap.add_argument("--blancos", type=float, default=0.5, help="0-1: acerca los blancos al blanco puro")
     ap.add_argument("--brillo", type=float, default=1.8, help="brillo del texto")
     ap.add_argument("--relleno", type=float, default=0.0, help="0-1: color de fondo de cada celda (0 = solo letras)")
     ap.add_argument("--grosor", type=float, default=0.7, help="0-1: grosor de las letras")
@@ -44,7 +48,8 @@ def main(argv=None):
     s = Settings(cols=a.cols, charset=a.charset, chars=a.caracteres, threshold=a.umbral,
                  contrast=a.contraste, invert=a.invertir, color_mode=MODOS[a.modo],
                  color1=a.color1, color2=a.color2, palette=a.paleta, color_boost=a.intensidad,
-                 bg_color=bg, font_size=a.fuente, out_width=a.ancho, brightness=a.brillo,
+                 bg_color=bg, font_size=a.fuente, out_width=a.ancho, stability=a.estabilidad, tone=a.tonos,
+                 color_levels=a.niveles, white_lift=a.blancos, brightness=a.brillo,
                  fill=a.relleno, weight=a.grosor, smooth_color=not a.sin_suavizado, max_seconds=a.segundos, fps=a.fps,
                  keep_audio=not a.sin_audio, quality=a.calidad, use_gpu=not a.sin_gpu)
     s = Settings.from_dict(s.__dict__)
@@ -55,7 +60,8 @@ def main(argv=None):
         sys.stdout.write(f"\rProgreso: {p * 100:5.1f}%")
         sys.stdout.flush()
 
-    _, enc = convert_video(a.entrada, out, s, progress=prog)
+    convert = convert_image if is_image(a.entrada) else convert_video
+    _, enc = convert(a.entrada, out, s, progress=prog)
     print(f"\nListo: {out} ({time.time() - t0:.1f} s, encoder: {enc})")
 
 

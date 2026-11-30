@@ -1,0 +1,13 @@
+name: Proponer una idea
+description: Una mejora o función nueva (el autor decide si se hace)
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría que hiciera ASVI?
+    validations: { required: true }
+  - type: textarea
+    id: porque
+    attributes:
+      label: ¿Para qué te serviría?

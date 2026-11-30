@@ -36,7 +36,11 @@ except Exception:
 # Conjuntos de caracteres ordenados de MAS OSCURO a MAS CLARO
 CHARSETS = {
     "Clasico": " .:-=+*#%@",
-    "Detallado": " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+    "Completo": " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+    "Detallado": " .:-=+*#%@8WM&B$",
+    "Letras": " .coxzvunrjftlCLJUYXZOQ0mwqpdbkhaMW",
+    "Numeros": " 1ilt7vcz2eo3JY5FSL49G6O08B",
+    "Simbolos": " .,:;!|/+=*?#%&@$",
     "Bloques": " ░▒▓█",
     "Binario": " 01",
     "Minimo": " .oO@",
@@ -106,6 +110,8 @@ class Settings:
     chars: str = ""            # si tiene 2+ caracteres, reemplaza al conjunto elegido
     threshold: int = 0         # 0-100: por debajo de este brillo se deja vacio
     contrast: float = 1.3
+    tone: float = 0.7              # curva de tonos: <1 aclara los tonos medios (mas letras densas)
+    stability: int = 25            # 0-100: cuanto "se quedan quietas" las letras entre cuadros
     invert: bool = False
     # --- color ---
     color_mode: str = "Original"   # Original | Un color | Degradado | Paleta
@@ -113,6 +119,8 @@ class Settings:
     color2: str = "#ff4fd8"
     palette: str = "Fuego"
     color_boost: float = 1.3       # intensidad del color (solo modo Original)
+    white_lift: float = 0.5        # los blancos y grises claros se acercan al blanco puro
+    color_levels: int = 0          # 0 = todos los colores; 2-64 = reduce los colores (menos parpadeo)
     brightness: float = 1.8        # brillo del texto (compensa que las letras no rellenan la celda)
     smooth_color: bool = True      # suaviza el color entre celdas (menos "pixelado")
     fill: float = 0.0              # color de fondo de cada celda, plano y nitido (0 = solo letras)
@@ -161,6 +169,10 @@ class Settings:
             contrast=min(max(s.contrast, 0.3), 3.0),
             color_boost=min(max(s.color_boost, 0.3), 3.0),
             brightness=min(max(s.brightness, 0.5), 4.0),
+            tone=min(max(s.tone, 0.3), 2.0),
+            stability=min(max(s.stability, 0), 100),
+            white_lift=min(max(s.white_lift, 0.0), 1.0),
+            color_levels=0 if s.color_levels < 2 else min(s.color_levels, 64),
             weight=min(max(s.weight, 0.0), 1.0),
             fill=min(max(s.fill, 0.0), 1.0),
             out_width=0 if s.out_width <= 0 else min(max(s.out_width, 480), 3840),
@@ -295,7 +307,7 @@ class Prepared:
         k = 1.0 - s.fill
         self.bgmix = (round(self.bg_bgr[0] * k), round(self.bg_bgr[1] * k), round(self.bg_bgr[2] * k), 0)
 
-        x = (np.arange(256, dtype=np.float32) / 255.0) ** 0.7     # sube los tonos medios
+        x = (np.arange(256, dtype=np.float32) / 255.0) ** s.tone     # curva de tonos
         g = np.clip((x - 0.5) * s.contrast + 0.5, 0.0, 1.0)
         if s.invert:
             g = 1.0 - g
@@ -335,7 +347,18 @@ def _scale_keep_hue(f, gain):
     return f * np.minimum(1.0, 255.0 / np.maximum(peak, 1.0))
 
 
+def _posterize(fg, levels):
+    q = levels - 1
+    return (((fg.astype(np.uint16) * q + 127) // 255 * 255 + q // 2) // q).clip(0, 255).astype(np.uint8)
+
+
 def _cell_colors(small, level, p: Prepared):
+    """Color de cada celda (con reduccion de niveles opcional)."""
+    fg = _cell_colors_raw(small, level, p)
+    return _posterize(fg, p.s.color_levels) if p.s.color_levels >= 2 else fg
+
+
+def _cell_colors_raw(small, level, p: Prepared):
     """Color BGR (uint8) de cada celda, segun el modo de color. `level` = brillo 0..255."""
     s = p.s
     g01 = level.astype(np.float32) / 255.0
@@ -352,6 +375,11 @@ def _cell_colors(small, level, p: Prepared):
         return fg.clip(0, 255).astype(np.uint8)
     # Original: colores reales, mas saturados y con brillo compensado
     fg = small
+    if s.white_lift > 0:
+        f = fg.astype(np.float32)
+        spread = f.max(axis=2) - f.min(axis=2)
+        white = np.clip((f.min(axis=2) - 128.0) / 127.0, 0.0, 1.0) ** 2 * (1.0 - spread / 255.0)
+        fg = (f + (255.0 - f) * white[..., None] * s.white_lift).clip(0, 255).astype(np.uint8)
     if s.color_boost != 1.0:
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
         hsv[..., 1] = np.clip(hsv[..., 1] * s.color_boost, 0, 255)
@@ -360,20 +388,43 @@ def _cell_colors(small, level, p: Prepared):
     return f.clip(0, 255).astype(np.uint8)
 
 
-def make_inputs(frame_bgr, cols, rows, p: Prepared):
-    """(small, None): se mantiene la firma por compatibilidad."""
-    return make_small(frame_bgr, cols, rows), None
+def analyze(small, p: Prepared):
+    """(brillo por celda, indice de letra por celda)."""
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    vmax = np.max(small, axis=2)                            # un rojo puro no debe verse "oscuro"
+    gray = cv2.max(gray, (vmax.astype(np.uint16) * 217 >> 8).astype(np.uint8))
+    return gray, p.lut_idx[gray]
 
 
-def render_small(small, p: Prepared, detail=None):
+class Stabilizer:
+    """Evita que las letras parpadeen: una celda solo cambia de letra si su brillo cambio de verdad."""
+
+    def __init__(self, strength):
+        self.thr = int(round(strength * 0.6))        # 0-100 -> 0-60 niveles de brillo
+        self.prev_level = None
+        self.prev_idx = None
+
+    def reset(self):
+        self.prev_level = self.prev_idx = None
+
+    def apply(self, level, idx):
+        if self.thr <= 0:
+            return idx
+        if self.prev_level is None or self.prev_level.shape != level.shape:
+            self.prev_level, self.prev_idx = level.copy(), idx.copy()
+            return idx
+        moved = cv2.absdiff(level, self.prev_level) > self.thr
+        self.prev_idx = np.where(moved, idx, self.prev_idx)
+        self.prev_level = np.where(moved, level, self.prev_level)
+        return self.prev_idx
+
+
+def render_small(small, p: Prepared, analysis=None):
     """Imagen BGR final a partir del frame ya reducido a cols x rows."""
     rows, cols = small.shape[:2]
     cw, ch = p.cw, p.ch
 
-    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    vmax = np.max(small, axis=2)                            # un rojo puro no debe verse "oscuro"
-    gray = cv2.max(gray, (vmax.astype(np.uint16) * 217 >> 8).astype(np.uint8))
-    idx = p.lut_idx[gray]                                   # (R, C) indices de caracter
+    gray, idx = analysis if analysis is not None else analyze(small, p)
     glyph = np.take(p.masks, idx, axis=0)                   # (R, C, ch, cw) uint8
     alpha = np.ascontiguousarray(glyph.transpose(0, 2, 1, 3)).reshape(rows * ch, cols * cw)
 
@@ -400,8 +451,7 @@ def render_small(small, p: Prepared, detail=None):
 def render_frame(frame_bgr, cols, rows, atlas, s: Settings):
     """Convierte un frame BGR completo (usa la preparacion cacheada)."""
     p = prepare(s)
-    small, detail = make_inputs(frame_bgr, cols, rows, p)
-    return render_small(small, p, detail)
+    return render_small(make_small(frame_bgr, cols, rows), p)
 
 
 def to_i420(bgr):
@@ -428,8 +478,7 @@ def preview_frame(video_path, s: Settings, at_fraction=0.3):
     s = fit_settings(s, w, h)
     p = prepare(s)
     cols, rows = grid_size(w, h, p.cols, p.cw, p.ch)
-    small, detail = make_inputs(frame, cols, rows, p)
-    return render_small(small, p, detail)
+    return render_small(make_small(frame, cols, rows), p)
 
 
 # --------------------------------------------------------------------------
@@ -546,8 +595,8 @@ def _run_conversion(input_path, output_path, s, hw, progress, cancel):
     window = workers * 2 + 2
 
     def render_job(inputs):
-        small, detail = inputs
-        return to_i420(render_small(small, p, detail)).tobytes()
+        small, analysis = inputs
+        return to_i420(render_small(small, p, analysis)).tobytes()
 
     def write_one():
         data = pending.popleft().result()
@@ -555,6 +604,7 @@ def _run_conversion(input_path, output_path, s, hw, progress, cancel):
 
     read_i, written, next_take = 0, 0, 0.0
     prev_small, prev_future = None, None
+    stab = Stabilizer(s.stability)
     cancelled = False
     try:
         while True:
@@ -567,13 +617,13 @@ def _run_conversion(input_path, output_path, s, hw, progress, cancel):
                 ok, frame = cap.read()
                 if not ok:
                     break
-                small, detail = make_inputs(frame, cols, rows, p)
-                key = detail if detail is not None else small
-                if prev_small is not None and np.array_equal(key, prev_small):
+                small = make_small(frame, cols, rows)
+                if prev_small is not None and np.array_equal(small, prev_small):
                     fut = prev_future                      # frame identico: reutiliza
                 else:
-                    fut = pool.submit(render_job, (small, detail))
-                    prev_small, prev_future = key, fut
+                    gray, idx = analyze(small, p)
+                    fut = pool.submit(render_job, (small, (gray, stab.apply(gray, idx))))
+                    prev_small, prev_future = small, fut
                 pending.append(fut)
                 written += 1
                 next_take += step
@@ -636,7 +686,55 @@ def convert_video(input_path, output_path, s: Settings, progress=None, cancel=No
     return output_path, "libx264"
 
 
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
+
+
+def is_image(path):
+    return os.path.splitext(str(path))[1].lower() in IMAGE_EXT
+
+
+def load_image(path, bg_color="#000000"):
+    """Lee una imagen (acepta rutas con tildes) y la devuelve como BGR uint8."""
+    img = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:                                   # formatos que OpenCV no abre (gif, webp raros)
+        try:
+            pil = Image.open(str(path)).convert("RGBA")
+            img = cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGBA2BGRA)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError("No se pudo abrir la imagen.") from e
+    if img.dtype != np.uint8:
+        img = (img.astype(np.float32) * (255.0 / (65535.0 if img.dtype == np.uint16 else 1.0))).clip(0, 255).astype(np.uint8)
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    elif img.shape[2] == 4:                           # transparencia: se funde con el color de fondo
+        rgb = hex_to_rgb(bg_color)
+        bg = np.array(rgb[::-1], dtype=np.float32)
+        a = img[..., 3:4].astype(np.float32) / 255.0
+        img = (img[..., :3].astype(np.float32) * a + bg * (1.0 - a)).clip(0, 255).astype(np.uint8)
+    return img
+
+
+def convert_image(input_path, output_path, s: Settings, progress=None, cancel=None):
+    """Convierte una imagen a una imagen ASCII (PNG). Devuelve (ruta, 'imagen')."""
+    img = load_image(input_path, s.bg_color)
+    h, w = img.shape[:2]
+    s = fit_settings(s, w, h)
+    p = prepare(s)
+    cols, rows = grid_size(w, h, p.cols, p.cw, p.ch)
+    if progress:
+        progress(0.3)
+    out = render_small(make_small(img, cols, rows), p)
+    ok, buf = cv2.imencode(".png", out)
+    if not ok:
+        raise RuntimeError("No se pudo guardar la imagen.")
+    buf.tofile(str(output_path))
+    if progress:
+        progress(1.0)
+    return output_path, "imagen"
+
+
 def default_output_path(input_path):
     base = os.path.splitext(os.path.basename(input_path))[0]
     folder = os.path.dirname(input_path) or tempfile.gettempdir()
-    return os.path.join(folder, f"{base}_ascii.mp4")
+    ext = ".png" if is_image(input_path) else ".mp4"
+    return os.path.join(folder, f"{base}_ascii{ext}")

@@ -1,0 +1,21 @@
+name: Reportar un error
+description: Algo no funciona como debería
+labels: ["error"]
+body:
+  - type: dropdown
+    id: donde
+    attributes:
+      label: ¿Dónde ocurre?
+      options: [Windows (instalador), Windows (portable), Android, Otro]
+    validations: { required: true }
+  - type: textarea
+    id: pasos
+    attributes:
+      label: ¿Qué hiciste y qué pasó?
+      description: Incluye el tipo de archivo (video o imagen), su tamaño y los ajustes que usaste.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Versión de ASVI
+      placeholder: "3.0.0"

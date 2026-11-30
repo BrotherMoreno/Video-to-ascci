@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12141c">
+<title>ASVI</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img class="logo" src="icon.png" alt="" width="30" height="30">
+  <h1>ASVI</h1>
+  <span class="file" id="fileinfo">Nada abierto</span>
+  <button class="ghost" id="themeBtn" aria-label="Cambiar entre modo claro y oscuro">Modo claro</button>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <canvas id="pv" aria-label="Vista previa en ASCII"></canvas>
+    <div class="empty" id="empty">
+      <h2>Convierte videos e imágenes a ASCII</h2>
+      <p>Elige un archivo de tu dispositivo. Verás el resultado en vivo y podrás ajustar color, letras y detalle.</p>
+      <button class="primary" id="openBtn">Elegir video o imagen…</button>
+    </div>
+  </section>
+
+  <div class="transport" id="transport" hidden>
+    <button class="ghost round" id="play" aria-label="Pausa"></button>
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición del video">
+    <span class="time" id="time">0:00 / 0:00</span>
+  </div>
+
+  <div class="panel" id="controls">
+    <details open><summary>Archivo</summary><div class="sec">
+      <button class="ghost wide" id="openBtn2">Elegir video o imagen…</button>
+      <label class="check vid-only"><input type="checkbox" id="keepAudio" checked> Conservar el audio</label>
+      <span class="hint vid-only">El video se graba en tiempo real: tarda lo que dura el video.</span>
+    </div></details>
+    <details open><summary>Conversión</summary><div class="sec" id="secConv"></div></details>
+    <details open><summary>Color</summary><div class="sec" id="secColor"></div></details>
+    <details><summary>Apariencia</summary><div class="sec" id="secApp"></div></details>
+  </div>
+
+  <footer class="credit" id="credit"></footer>
+</main>
+
+<div class="actionbar">
+  <div class="progbox" id="progBox" hidden>
+    <div class="bar"><div id="progFill"></div></div>
+    <div class="small" id="progTxt"></div>
+  </div>
+  <div class="actions">
+    <button class="primary" id="goBtn" disabled>Crear</button>
+    <button class="ghost" id="cancelBtn" hidden>Cancelar</button>
+  </div>
+  <div class="msg" id="msg"></div>
+</div>
+<input type="file" id="fileInput" accept="video/*,image/*" hidden>
+
+<script src="asvi-engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
