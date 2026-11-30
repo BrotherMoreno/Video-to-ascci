@@ -8,7 +8,7 @@ venv/
 *_ascii.mp4
 .DS_Store
 node_modules/
-android/
+/android/
 installer-out/
 out/
 release-files/

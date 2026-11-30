@@ -13,6 +13,16 @@ android = root / "android"
 if not android.exists():
     sys.exit("No existe la carpeta android/. Ejecuta primero: npx cap add android")
 
+# Los iconos deben existir en el repositorio (si faltan, suele ser por un .gitignore)
+required = [root / "assets" / "icon-512.png",
+            root / "assets" / "android" / "values" / "ic_launcher_background.xml",
+            root / "assets" / "android" / "res" / "mipmap-xxxhdpi" / "ic_launcher.png",
+            root / "assets" / "android" / "res" / "mipmap-xxxhdpi" / "ic_launcher_foreground.png"]
+missing = [str(p.relative_to(root)) for p in required if not p.exists()]
+if missing:
+    sys.exit("Faltan archivos de iconos en el repositorio: " + ", ".join(missing)
+             + "\nRevisa que .gitignore no los oculte (usa /android/ y no android/) y haz git add assets.")
+
 version = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
 
 # 1) Iconos (legacy, redondo y primer plano del icono adaptativo)
